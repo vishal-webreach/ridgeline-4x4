@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useGameStore } from '../game/store'
-import { stageRuntime, telemetry } from '../game/runtime'
+import { stageRuntime } from '../game/runtime'
 import { ControlsHelp } from './ControlsHelp'
 import { SettingsPanel } from './MainMenu'
 import { SuspensionPanel } from './SuspensionPanel'
 import { perf } from '../game/perf'
-import { formatTime, getStage, goalLabel, goalMet } from '../game/stages'
+import { formatTime, getStage, goalLabel, goalMet, missionState } from '../game/stages'
 import { QUALITY_LABELS } from '../game/quality'
 import { Icon, useTouchMode } from './common'
 
@@ -21,7 +21,7 @@ export function PauseMenu() {
     return () => clearInterval(id)
   }, [])
   const stage = getStage(stageId)
-  const state = { elapsed: stageRuntime.elapsed, total: stageRuntime.total, damage: telemetry.damage, recoveries: stageRuntime.recoveries, winchUses: stageRuntime.winchUses }
+  const state = missionState()
 
   return (
     <div className="screen pause-screen">

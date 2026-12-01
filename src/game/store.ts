@@ -6,11 +6,13 @@ import { engineAudio } from '../audio/EngineAudio'
 import { resolveTier, isTouchDevice, type QualitySetting, type QualityTier } from './quality'
 import {
   ROAM_STARTS, STAGES, buildRoute, currentLevel, getStage, goalLabel, goalMet, isUnlocked, loadBestTimes, loadProgress, makeCheckpoints,
-  roamStartPlacement, saveBestTime, saveStars,
+  missionState, roamStartPlacement, saveBestTime, saveStars, unlockRules,
 } from './stages'
 import { setWeather } from './weather'
+import { applyScreenMode, isPortrait, type ScreenMode } from '../ui/screen'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { applyTruck, getTruck, type TruckId } from '../vehicle/trucks'
+import { SELECTORS, type Selector, type ShiftResult } from '../vehicle/Drivetrain'
 import { VEHICLE } from '../vehicle/vehicleConfig'
 
 export type Phase = 'menu' | 'select' | 'loading' | 'playing' | 'paused' | 'results'
@@ -91,6 +93,9 @@ interface GameState {
   cameraMode: CameraMode
   fourWD: boolean
   lowRange: boolean
+  handbrake: boolean
+  /** every level open, whatever has been finished */
+  unlockAll: boolean
   muted: boolean
   showHelp: boolean
   toast: Toast | null
@@ -103,6 +108,7 @@ interface GameState {
   transmission: Transmission
   steerMode: SteerMode
   steerSens: number
+  screenMode: ScreenMode
   /** auto throttle holds cruiseSpeed (km/h) */
   cruise: boolean
   cruiseSpeed: number
@@ -123,8 +129,13 @@ interface GameState {
   setCruiseSpeed: (kmh: number) => void
   shiftUp: () => void
   shiftDown: () => void
-  /** manual lever position: -1 = R, 0 = N, 1..5 (manual) or 1 = D (auto) */
+  /** manual lever position: -1 = R, 0 = N, 1..5 */
   setGear: (gear: number) => void
+  /** automatic selector: P R N D 2 1 */
+  setSelector: (sel: Selector) => void
+  setTransmission: (t: Transmission) => void
+  toggleHandbrake: () => void
+  setUnlockAll: (on: boolean) => void
   /** start / cancel choosing an anchor, or release the cable */
   toggleWinch: () => void
   setWinchEnd: (end: 'front' | 'rear') => void
@@ -145,6 +156,9 @@ interface GameState {
   setCamera: (mode: CameraMode) => void
   setSteerMode: (m: SteerMode) => void
   setSteerSens: (v: number) => void
+  setScreenMode: (m: ScreenMode) => void
+  /** flip between upright and sideways */
+  rotateScreen: () => void
   toggle4WD: () => void
   toggleLowRange: () => void
   toggleMute: () => void
@@ -163,7 +177,7 @@ const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<{
       quality: QualitySetting; touch: TouchSetting; muted: boolean; truck: TruckId
-      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; cruiseSpeed: number; steerMode: SteerMode; steerSens: number
+      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; cruiseSpeed: number; steerMode: SteerMode; steerSens: number; unlockAll: boolean; screenMode: ScreenMode
     }>
   } catch {
     return {}
@@ -174,12 +188,18 @@ const persist = (s: GameState) => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       quality: s.qualitySetting, touch: s.touchSetting, muted: s.muted, truck: s.truckId,
       transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom, cruiseSpeed: s.cruiseSpeed,
-      steerMode: s.steerMode, steerSens: s.steerSens,
+      steerMode: s.steerMode, steerSens: s.steerSens, unlockAll: s.unlockAll, screenMode: s.screenMode,
     }))
   } catch {
     // ignore
   }
 }
+
+unlockRules.all = saved.unlockAll ?? false
+
+/** Tells the driver why the gearbox refused. */
+const shiftRefused = (r: ShiftResult, label: string) =>
+  r === 'overrev' ? `Too fast for gear ${label}` : r === 'moving' ? `Stop before selecting ${label}` : null
 
 /** Puts the truck at the start of the selected stage and resets the stage clock. */
 function prepareStage(stageId: string, custom: CustomRoam) {
@@ -200,7 +220,7 @@ function prepareStage(stageId: string, custom: CustomRoam) {
   telemetry.damage = 0
   telemetry.tirePressure = VEHICLE.tirePressure.default
   Object.assign(stageRuntime, {
-    active: !!route, running: !!route, finished: false, elapsed: 0, recoveries: 0, winchUses: 0, next: 0, progressIndex: 0,
+    active: !!route, running: !!route, finished: false, elapsed: 0, recoveries: 0, winchUses: 0, maxTilt: 0, topSpeed: 0, next: 0, progressIndex: 0,
     total: route?.total ?? 0, distanceToGo: route?.total ?? 0,
     pts: route?.pts ?? new Float32Array(0), cum: route?.cum ?? new Float32Array(0),
     checkpoints: route ? makeCheckpoints(route, world.terrain) : [],
@@ -233,6 +253,8 @@ export const useGameStore = create<GameState>()((set, get) => ({
   cameraMode: 'chase',
   fourWD: true,
   lowRange: false,
+  handbrake: false,
+  unlockAll: saved.unlockAll ?? false,
   muted: saved.muted ?? false,
   showHelp: false,
   toast: null,
@@ -245,6 +267,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   transmission: saved.transmission ?? 'auto',
   steerMode: saved.steerMode ?? 'buttons',
   steerSens: saved.steerSens ?? 1,
+  screenMode: saved.screenMode ?? 'auto',
   cruise: false,
   cruiseSpeed: Math.min(CRUISE_MAX, Math.max(CRUISE_MIN, saved.cruiseSpeed ?? 12)),
   fpsCap: saved.fpsCap ?? 0,
@@ -272,11 +295,22 @@ export const useGameStore = create<GameState>()((set, get) => ({
     set({ custom: { ...get().custom, ...patch } })
     persist(get())
   },
-  toggleTransmission: () => {
-    const transmission = get().transmission === 'auto' ? 'manual' : 'auto'
+  toggleTransmission: () => get().setTransmission(get().transmission === 'auto' ? 'manual' : 'auto'),
+  setTransmission: (transmission) => {
+    if (transmission === get().transmission) return
     set({ transmission })
     persist(get())
-    get().showToast(transmission === 'manual' ? (isTouchDevice() ? 'Manual gearbox – drag the lever or GEAR + / −' : 'Manual gearbox – X / Z or drag the lever') : 'Automatic gearbox')
+    get().showToast(transmission === 'manual' ? (isTouchDevice() ? 'Manual gearbox – move the lever' : 'Manual gearbox – keys 1–5, X / Z or the lever') : 'Automatic gearbox')
+  },
+  toggleHandbrake: () => {
+    const handbrake = !get().handbrake
+    set({ handbrake })
+    get().showToast(handbrake ? 'Handbrake on' : 'Handbrake released')
+  },
+  setUnlockAll: (unlockAll) => {
+    unlockRules.all = unlockAll
+    set({ unlockAll })
+    persist(get())
   },
   toggleCruise: () => {
     const cruise = !get().cruise
@@ -290,16 +324,28 @@ export const useGameStore = create<GameState>()((set, get) => ({
     persist(get())
   },
   shiftUp: () => {
-    const c = vehicleRefs.controller
-    if (c) c.drivetrain.shiftManual(get().transmission === 'manual' ? c.drivetrain.leverGear + 1 : Math.min(1, c.drivetrain.leverGear + 1), get().transmission)
+    const d = vehicleRefs.controller?.drivetrain
+    if (!d) return
+    if (get().transmission === 'manual') get().setGear(d.leverGear + 1)
+    else get().setSelector(SELECTORS[Math.min(SELECTORS.length - 1, SELECTORS.indexOf(d.selector) + 1)])
   },
   shiftDown: () => {
-    const c = vehicleRefs.controller
-    if (c) c.drivetrain.shiftManual(c.drivetrain.leverGear - 1, get().transmission)
+    const d = vehicleRefs.controller?.drivetrain
+    if (!d) return
+    if (get().transmission === 'manual') get().setGear(d.leverGear - 1)
+    else get().setSelector(SELECTORS[Math.max(0, SELECTORS.indexOf(d.selector) - 1)])
   },
   setGear: (gear) => {
-    const c = vehicleRefs.controller
-    if (c) c.drivetrain.shiftManual(gear, get().transmission)
+    const d = vehicleRefs.controller?.drivetrain
+    if (!d) return
+    const why = shiftRefused(d.shiftManual(gear), gear === -1 ? 'R' : String(gear))
+    if (why) get().showToast(why, 'warn')
+  },
+  setSelector: (sel) => {
+    const d = vehicleRefs.controller?.drivetrain
+    if (!d || d.selector === sel) return
+    const why = shiftRefused(d.select(sel), sel)
+    if (why) get().showToast(why, 'warn')
   },
   toggleWinch: () => {
     if (winch.attached) {
@@ -310,7 +356,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
     winch.selecting = !winch.selecting
     winch.selected = null
     winch.targets = []
-    if (winch.selecting) get().showToast(isTouchDevice() ? 'Tap a marker to choose an anchor' : 'Click a marker, or use [ and ]')
+    if (winch.selecting) get().showToast(isTouchDevice() ? 'Tap a marker to hook the winch to it' : 'Click a marker to hook up (or [ ] and Enter)')
   },
   setWinchEnd: (end) => {
     if (winch.attached || winch.end === end) return
@@ -358,7 +404,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
     engineAudio.start(getTruck(st.truckId).engineSound) // must happen inside the tap / click gesture
     engineAudio.setMuted(st.muted)
     applyTruck(getTruck(st.truckId))
-    set({ cameraMode: 'chase', fourWD: true, lowRange: false, cruise: false, showHelp: false, toast: null, result: null })
+    set({ cameraMode: 'chase', fourWD: true, lowRange: false, handbrake: false, cruise: false, showHelp: false, toast: null, result: null })
 
     // world already loaded for this quality tier: start immediately
     if (st.worldReady && st.worldTier === st.tier && hasWorld()) {
@@ -394,7 +440,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
     const newBest = saveBestTime(stageId, time)
     const bestTimes = loadBestTimes()
     const stage = getStage(stageId)
-    const state = { elapsed: time, total: stageRuntime.total, damage: telemetry.damage, recoveries: stageRuntime.recoveries, winchUses: stageRuntime.winchUses }
+    const state = { ...missionState(), elapsed: time }
     const goals = (stage.mission?.goals ?? []).map((g) => ({ label: goalLabel(g, stageRuntime.total), done: goalMet(g, state) }))
     const stars = 1 + goals.filter((g) => g.done).length
     const next = STAGES.find((s) => stage.level !== undefined && s.level === stage.level + 1)
@@ -413,7 +459,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   retryStage: () => {
     prepareStage(get().stageId, get().custom)
-    set({ phase: 'playing', result: null, cruise: false, lowRange: false, fourWD: true, stageKey: get().stageKey + 1 })
+    set({ phase: 'playing', result: null, cruise: false, lowRange: false, handbrake: false, fourWD: true, stageKey: get().stageKey + 1 })
     engineAudio.resume()
   },
 
@@ -472,6 +518,16 @@ export const useGameStore = create<GameState>()((set, get) => ({
     persist(get())
   },
 
+  setScreenMode: (screenMode) => {
+    set({ screenMode })
+    persist(get())
+    void applyScreenMode(screenMode).then((ok) => {
+      if (!ok && get().screenMode === screenMode)
+        get().showToast(`Turn your device ${screenMode === 'portrait' ? 'upright' : 'sideways'} – this browser cannot do it`, 'warn')
+    })
+  },
+  rotateScreen: () => get().setScreenMode(isPortrait() ? 'landscape' : 'portrait'),
+
   toggle4WD: () => {
     const { fourWD, lowRange } = get()
     if (fourWD && lowRange) {
@@ -519,7 +575,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   recoverVehicle: () => {
     vehicleCommands.recover = true
     if (stageRuntime.running) stageRuntime.recoveries++
-    set({ cruise: false })
+    set({ cruise: false, handbrake: false })
     get().resume()
     get().showToast('Vehicle recovered')
   },

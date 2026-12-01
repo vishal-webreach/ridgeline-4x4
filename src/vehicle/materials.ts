@@ -1,5 +1,6 @@
 import { Color, DoubleSide, MeshPhysicalMaterial, MeshStandardMaterial, type Material } from 'three'
 import type { MatKey } from './truckGeometry'
+import type { TruckLook } from './trucks'
 
 /** Reusable PBR materials for the trucks (created once, shared by every mesh). */
 export const truckMaterials = {
@@ -46,4 +47,17 @@ export function materialFor(key: MatKey, paint: string, trim: string): Material 
   if (key === 'paint') return paintMaterial(paint)
   if (key === 'trim') return paintMaterial(trim)
   return truckMaterials[key]
+}
+
+const GLASS = ['#31424c', '#0d161c', '#030506']
+
+/** Colours the shared materials for the truck on screen (only one is ever shown). */
+export function applyLook(l: TruckLook) {
+  const m = truckMaterials
+  m.rim.color.set(l.rim)
+  m.rimAccent.color.set(l.accent)
+  m.spring.color.set(l.spring)
+  m.headlight.emissive.set(l.light)
+  m.lens.emissive.set(l.light)
+  m.glass.color.set(GLASS[l.tint] ?? GLASS[1])
 }

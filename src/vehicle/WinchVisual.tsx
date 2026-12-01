@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Color, CylinderGeometry, MeshBasicMaterial, MeshStandardMaterial, OctahedronGeometry, Quaternion, TorusGeometry, Vector3, type Mesh } from 'three'
 import { winch } from '../game/runtime'
+import { useGameStore } from '../game/store'
 import { MAX_TARGETS } from './winchAnchors'
 
 const UP = new Vector3(0, 1, 0)
@@ -11,7 +12,7 @@ const PICK_RADIUS = 60
 /**
  * Winch cable from the fairlead to the anchor (sagging when slack, glowing
  * when under heavy load) and, while choosing, a marker over every anchor in
- * reach. Tap or click a marker to select it.
+ * reach. One tap or click on a marker hooks up to it.
  */
 export function WinchVisual() {
   const cable = useRef<Mesh>(null)
@@ -51,6 +52,7 @@ export function WinchVisual() {
       const r = el.getBoundingClientRect()
       camera.getWorldQuaternion(q)
       let best = PICK_RADIUS
+      let hit: (typeof winch.targets)[number] | null = null
       for (const t of winch.targets) {
         p.set(t.x, t.y + 2.2, t.z)
         toCam.subVectors(p, camera.position).applyQuaternion(q.clone().invert())
@@ -59,8 +61,12 @@ export function WinchVisual() {
         const d = Math.hypot(r.left + (p.x * 0.5 + 0.5) * r.width - e.clientX, r.top + (0.5 - p.y * 0.5) * r.height - e.clientY)
         if (d < best) {
           best = d
-          winch.selected = t
+          hit = t
         }
+      }
+      if (hit) {
+        winch.selected = hit
+        useGameStore.getState().hookWinch()
       }
     }
     el.addEventListener('pointerdown', onDown)

@@ -3,7 +3,7 @@ import { lighting, stageRuntime, telemetry } from '../game/runtime'
 import { useGameStore } from '../game/store'
 import { VEHICLE } from '../vehicle/vehicleConfig'
 import { ControlsHelp } from '../ui/ControlsHelp'
-import { Icon } from '../ui/common'
+import { Icon, RotateButton } from '../ui/common'
 import { timeOfDayLabel } from '../environment/Lighting'
 import { formatTime } from '../game/stages'
 import { GearLever } from './GearLever'
@@ -151,6 +151,7 @@ export function HUD({ touch }: { touch: boolean }) {
         <button className="icon-btn" onClick={() => store().toggleHeadlights()} title="Headlights (N)"><Icon name="light" /></button>
         <button className="icon-btn" onClick={() => store().recoverVehicle()} title="Recover (R)"><Icon name="recover" /></button>
         <button className="icon-btn" onClick={() => store().toggleMute()} title="Sound (M)"><Icon name={muted ? 'mute' : 'sound'} /></button>
+        <RotateButton />
         <button className="icon-btn" onClick={() => store().toggleHelp()} title="Controls (H)"><Icon name="help" /></button>
       </div>
 
@@ -220,7 +221,7 @@ export function HUD({ touch }: { touch: boolean }) {
 
       {/* instrument cluster */}
       <div className="hud-br">
-        <div className="panel drive"><GearLever /></div>
+        {!touch && <div className="panel drive"><GearLever /></div>}
         <Speedometer />
       </div>
 

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useGameStore } from './game/store'
 import { useKeyboardControls } from './game/input'
 import { GameCanvas } from './game/GameCanvas'
@@ -10,12 +11,14 @@ import { HUD } from './hud/HUD'
 import { TouchControls } from './hud/TouchControls'
 import { UiSounds } from './audio/AudioDriver'
 import { useTouchMode } from './ui/common'
+import { keepScreenMode } from './ui/screen'
 
 export default function App() {
   const phase = useGameStore((s) => s.phase)
   const worldReady = useGameStore((s) => s.worldReady)
   const touch = useTouchMode()
   useKeyboardControls()
+  useEffect(() => keepScreenMode(() => useGameStore.getState().screenMode), [])
 
   const inGame = phase === 'playing' || phase === 'paused' || phase === 'results'
   return (

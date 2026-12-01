@@ -7,12 +7,16 @@ import { vehicleRefs } from './vehicleRefs'
 import { lighting, telemetry, weather } from '../game/runtime'
 import { useGameStore } from '../game/store'
 import { VEHICLE } from './vehicleConfig'
+import { bodyDims, getTruck } from './trucks'
 
 const DUST = new Color('#b59a78')
 const MUD = new Color('#3a2a1c')
 const ROCKDUST = new Color('#a8a29a')
 const SPRAY = new Color('#aab4bd')
-const SMOKE = new Color('#6d6f74')
+// exhaust: pale vapour at idle, darker under load (a diesel most of all)
+const VAPOUR = new Color('#a9acb0')
+const SOOT = new Color('#55575b')
+const DIESEL = new Color('#2f3032')
 
 /**
  * Dust, mud, spray and exhaust: one draw call of soft billboards recycled from
@@ -72,7 +76,7 @@ export function WheelParticles({ count }: { count: number }) {
     const points = new Points(g, m)
     points.frustumCulled = false
     points.renderOrder = 3
-    return { points, pos, vel, col, dat, ext, g, m, head: 0, acc: [0, 0, 0, 0], exh: 0, c: new Color(), v: new Vector3(), f: new Vector3() }
+    return { points, pos, vel, col, dat, ext, g, m, head: 0, acc: [0, 0, 0, 0], exh: 0, puff: 0, load: 0, c: new Color(), v: new Vector3(), f: new Vector3(), side: new Vector3() }
   }, [count])
 
   useEffect(() => () => {
@@ -109,6 +113,7 @@ export function WheelParticles({ count }: { count: number }) {
     const obj = vehicleRefs.object
     if (ctl && obj) {
       sys.f.set(0, 0, 1).transformDirection(obj.matrixWorld)
+      sys.side.set(1, 0, 0).transformDirection(obj.matrixWorld)
       const budget = count / 90
       ctl.wheels.forEach((w, i) => {
         if (!w.grounded) return
@@ -116,9 +121,10 @@ export function WheelParticles({ count }: { count: number }) {
         const spin = Math.abs(w.spinExtra) * VEHICLE.wheelRadius
         const mud = w.surfaceMud
         const wet = weather.wetness
-        const act = Math.min(1, surface / 14) * 0.55 + Math.min(1, spin / 4) * 0.9 + w.slip * 0.35
-        if (act < 0.04) return
-        sys.acc[i] += dt * act * 10 * budget
+        // a little dust from walking pace on, more with speed, most with wheelspin
+        const act = Math.min(1, surface / 11) * 0.6 + Math.min(1, spin / 4) * 0.8 + w.slip * 0.3
+        if (act < 0.05) return
+        sys.acc[i] += dt * Math.min(1.2, act) * 9 * budget
         const dir = Math.sign(w.omega) || 1
         while (sys.acc[i] > 1) {
           sys.acc[i] -= 1
@@ -133,16 +139,32 @@ export function WheelParticles({ count }: { count: number }) {
             // grass and wet rock barely dust
             if (R() > w.surfaceDirt + w.surfaceRock * 0.45 + w.surfaceGrass * 0.2) continue
             sys.c.copy(w.surfaceRock > 0.5 ? ROCKDUST : DUST)
-            emit(p.x + (R() - 0.5) * 0.3, p.y + 0.1, p.z + (R() - 0.5) * 0.3, vx * 0.6, 0.35 + R() * 0.7, vz * 0.6, sys.c, 0.9 + R() * 1.1, 0.35, 1.5 + act * 1.5, 0.24 * (1 - wet), -0.12)
+            // it curls out from both shoulders of the tyre, a bit more on the outside
+            const out = (w.cfg.left ? 1 : -1) * (R() < 0.7 ? 1 : -1) * (0.5 + R() * 0.4) * VEHICLE.wheelWidth
+            const sx = sys.side.x * out
+            const sz = sys.side.z * out
+            emit(p.x + sx, p.y + 0.1, p.z + sz, vx * 0.5 + sx * 1.6, 0.3 + R() * 0.6, vz * 0.5 + sz * 1.6, sys.c, 0.8 + R() * 1.1, 0.28, 1.1 + act * 1.5, (0.15 + Math.min(0.11, act * 0.11)) * (1 - wet), -0.1)
           }
         }
       })
-      // exhaust
-      sys.exh += dt * (telemetry.outOfFuel ? 0 : 3 + telemetry.engineLoad * 16) * Math.min(1, budget / 2)
+      // smoke from the silencer: thin at idle, a puff when the throttle opens, thicker under load
+      const truck = getTruck(useGameStore.getState().truckId)
+      const load = telemetry.engineLoad
+      sys.puff = Math.max(0, sys.puff - dt * 1.6) + Math.max(0, load - sys.load) * 0.9
+      sys.load = load
+      const heavy = Math.min(1, load * 0.65 + Math.min(1, sys.puff))
+      const rev = Math.min(1, telemetry.rpm / VEHICLE.engine.redlineRpm)
+      sys.exh += telemetry.outOfFuel ? 0 : dt * (3.5 + rev * 5 + heavy * 13) * Math.min(1.3, budget / 2)
       while (sys.exh > 1) {
         sys.exh -= 1
-        sys.v.set(-0.6, 0.06, -2.7).applyMatrix4(obj.matrixWorld)
-        emit(sys.v.x, sys.v.y, sys.v.z, -sys.f.x * (0.6 + telemetry.engineLoad) + (R() - 0.5) * 0.2, 0.25, -sys.f.z * (0.6 + telemetry.engineLoad), SMOKE, 0.8, 0.12, 0.5, 0.07 + telemetry.engineLoad * 0.13, -0.3)
+        sys.v.set(-0.6, 0.06, bodyDims(truck).rear - 0.28).applyMatrix4(obj.matrixWorld)
+        const push = 0.7 + rev * 1.4 + heavy * 0.8
+        sys.c.copy(VAPOUR).lerp(truck.engineSound === 'i6d' ? DIESEL : SOOT, Math.min(1, heavy * 1.15))
+        emit(
+          sys.v.x, sys.v.y, sys.v.z,
+          -sys.f.x * push + (R() - 0.5) * 0.25, 0.22 + R() * 0.2, -sys.f.z * push + (R() - 0.5) * 0.25,
+          sys.c, 0.9 + R() * 0.7 + heavy * 0.4, 0.1, 0.6 + heavy * 0.7, 0.13 + heavy * (truck.engineSound === 'i6d' ? 0.26 : 0.17), -0.35,
+        )
       }
     }
     for (const n of ['position', 'pcolor', 'pdata', 'pext']) sys.g.getAttribute(n).needsUpdate = true

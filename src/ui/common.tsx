@@ -20,28 +20,25 @@ export function usePortrait() {
   return portrait
 }
 
-/** Fullscreen (mobile browsers need a user gesture). */
-export async function enterFullscreen() {
-  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }
-  try {
-    // portrait and landscape are both supported, so the orientation is not locked
-    if (!document.fullscreenElement) await (el.requestFullscreen?.() ?? el.webkitRequestFullscreen?.())
-  } catch {
-    // not supported (e.g. iOS Safari) – the game still works in the browser UI
-  }
-}
+export { enterFullscreen, toggleFullscreen, fullscreenSupported } from './screen'
 
-export function toggleFullscreen() {
-  if (document.fullscreenElement) void document.exitFullscreen?.()
-  else void enterFullscreen()
+/** Turns the screen between upright and sideways (phones and tablets). */
+export function RotateButton() {
+  const touch = useTouchMode()
+  const portrait = usePortrait()
+  if (!touch) return null
+  const label = portrait ? 'Play sideways' : 'Play upright'
+  return (
+    <button className="icon-btn" onClick={() => useGameStore.getState().rotateScreen()} title={label} aria-label={label}>
+      <Icon name="rotate" />
+    </button>
+  )
 }
-
-export const fullscreenSupported = () => !!(document.documentElement.requestFullscreen || (document.documentElement as unknown as { webkitRequestFullscreen?: unknown }).webkitRequestFullscreen)
 
 export type IconName =
   | 'pause' | 'camera' | 'light' | 'help' | 'sound' | 'mute' | 'recover' | 'fullscreen' | 'wrench' | 'fuel'
   | 'sun' | 'moon' | 'flag' | 'timer' | 'arrow' | 'left' | 'right' | 'minus' | 'plus' | 'drive'
-  | 'star' | 'lock' | 'unlock' | 'play' | 'map' | 'gear' | 'home' | 'close' | 'check' | 'wheel' | 'horn' | 'hook' | 'spring'
+  | 'star' | 'lock' | 'unlock' | 'play' | 'map' | 'gear' | 'home' | 'close' | 'check' | 'wheel' | 'horn' | 'hook' | 'spring' | 'rotate'
 
 const PATHS: Record<IconName, string> = {
   pause: 'M7 5h3v14H7zM14 5h3v14h-3z',
@@ -76,6 +73,7 @@ const PATHS: Record<IconName, string> = {
   wheel: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM12 3v6.5M4.2 16.5l5.6-3.2M19.8 16.5l-5.6-3.2',
   horn: 'M3 10v4h3l8 4V6l-8 4zM17.5 9a4 4 0 010 6M20 6.5a8 8 0 010 11',
   spring: 'M7 4h10M7 20h10M8 6.5l8 2.5-8 2.5 8 2.5-8 2.5',
+  rotate: 'M9 7h6v10H9zM4 11a8 8 0 016-7M8 2.5L10.5 4 9 6.5M20 13a8 8 0 01-6 7M16 21.5L13.5 20 15 17.5',
   hook: 'M12 3v8M12 11a5 5 0 105 5h-3M10 3h4',
 }
 

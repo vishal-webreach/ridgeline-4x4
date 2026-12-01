@@ -1,9 +1,9 @@
-import { Component, Suspense, useMemo, type ReactNode } from 'react'
+import { Component, Suspense, useLayoutEffect, useMemo, type ReactNode } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei'
 import { CustomToneMapping } from 'three'
 import { buildTruck, createWheelGeometries } from '../vehicle/truckGeometry'
-import { materialFor, truckMaterials as M } from '../vehicle/materials'
+import { applyLook, materialFor, truckMaterials as M } from '../vehicle/materials'
 import type { TruckSpec } from '../vehicle/trucks'
 
 const ANCHOR_Y = 0.05
@@ -11,7 +11,8 @@ const ANCHOR_Y = 0.05
 /** The real in-game truck model, parked. */
 function ParkedTruck({ spec }: { spec: TruckSpec }) {
   const visual = useMemo(() => buildTruck(spec), [spec])
-  const wheel = useMemo(() => createWheelGeometries(spec.wheelRadius, spec.wheelWidth), [spec])
+  const wheel = useMemo(() => createWheelGeometries(spec.wheelRadius, spec.wheelWidth, spec.tyre), [spec])
+  useLayoutEffect(() => applyLook(spec.look), [spec])
   const hubY = ANCHOR_Y - spec.restLength * 0.62
   const hx = spec.track / 2
   return (

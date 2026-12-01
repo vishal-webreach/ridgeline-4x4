@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useRapier } from '@react-three/rapier'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { useGameStore, type CameraMode } from '../game/store'
-import { bodyDims, getTruck, type TruckSpec } from '../vehicle/trucks'
+import { bodyDims, useTruckSpec, type TruckSpec } from '../vehicle/trucks'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { getWorld } from '../environment/worldState'
 import { sampleHeight } from '../environment/terrainGenerator'
@@ -52,7 +52,8 @@ export function CameraRig() {
   const { world, rapier } = useRapier()
   const mode = useGameStore((s) => s.cameraMode)
   const truckId = useGameStore((s) => s.truckId)
-  const mount = useMemo(() => mountFor(mode, getTruck(truckId)), [mode, truckId])
+  const spec = useTruckSpec(truckId)
+  const mount = useMemo(() => mountFor(mode, spec), [mode, spec])
   const foliage = useMemo(() => new FoliageIndex(getWorld().trees), [])
 
   const st = useRef({

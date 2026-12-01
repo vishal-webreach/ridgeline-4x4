@@ -2,6 +2,7 @@ import { sampleSurfaceWeights } from '../environment/terrainGenerator'
 import { getWorld } from '../environment/worldState'
 import { SURFACES, Surface } from '../environment/worldConfig'
 import { weather } from '../game/runtime'
+import { VEHICLE } from '../vehicle/vehicleConfig'
 
 /**
  * Maps Rapier collider handles to a surface type. The terrain collider is
@@ -46,7 +47,7 @@ export function surfaceAt(handle: number, x: number, z: number, pressure01: numb
     let rolling = 0
     for (let i = 0; i < 4; i++) {
       const s = SURFACES[i]
-      mu += weights[i] * (s.mu + s.airDown * air)
+      mu += weights[i] * (s.mu + s.airDown * air + VEHICLE.tire.bonus[i])
       rolling += weights[i] * s.rolling
     }
     // rain makes everything slippery – mud most of all
@@ -61,7 +62,7 @@ export function surfaceAt(handle: number, x: number, z: number, pressure01: numb
   }
   const id = v ?? Surface.Dirt
   const s = SURFACES[id]
-  out.mu = (s.mu + s.airDown * air) * (1 - weather.wetness * 0.12)
+  out.mu = (s.mu + s.airDown * air + (VEHICLE.tire.bonus[id] ?? 0)) * (1 - weather.wetness * 0.12)
   out.rolling = s.rolling * (1 + 0.9 * air)
   out.mud = 0
   out.grass = 0

@@ -1,90 +1,147 @@
 import { useEffect, useRef, type PointerEvent as RPointerEvent } from 'react'
 import { useGameStore } from '../game/store'
+import { SELECTORS } from '../vehicle/Drivetrain'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 
+/** Manual H-gate: column (0..1) and row (0..1) of every position. */
+const GATE: { gear: number; label: string; x: number; y: number }[] = [
+  { gear: 1, label: '1', x: 0, y: 0 },
+  { gear: 2, label: '2', x: 0, y: 1 },
+  { gear: 3, label: '3', x: 0.5, y: 0 },
+  { gear: 4, label: '4', x: 0.5, y: 1 },
+  { gear: 5, label: '5', x: 1, y: 0 },
+  { gear: -1, label: 'R', x: 1, y: 1 },
+]
+const spot = (gear: number) => GATE.find((g) => g.gear === gear) ?? { x: 0.5, y: 0.5 }
+const pct = (v: number) => `${(v * 100).toFixed(1)}%`
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+
 /**
- * Draggable gear lever. Manual: 5-4-3-2-1-N-R (drag or X / Z). Automatic:
- * D-N-R. Tap a label to jump there. Buttons switch automatic/manual and the
- * HIGH/LOW transfer case.
+ * Gearbox console: automatic selector (P R N D 2 1) or a manual H-gate
+ * (1–5, R, neutral in the middle), the switch between the two, the HIGH / LOW
+ * transfer case and the handbrake. Drag the knob or tap a gear. `wide` lays
+ * the automatic selector flat, which is shorter and easier to hit with a thumb.
  */
-export function GearLever() {
-  const transmission = useGameStore((s) => s.transmission)
+export function GearLever({ wide = false }: { wide?: boolean }) {
+  const manual = useGameStore((s) => s.transmission === 'manual')
   const lowRange = useGameStore((s) => s.lowRange)
-  const manual = transmission === 'manual'
-  const slots = manual ? [5, 4, 3, 2, 1, 0, -1] : [1, 0, -1]
-  const labels = slots.map((g) => (g === -1 ? 'R' : g === 0 ? 'N' : manual ? String(g) : 'D'))
+  const handbrake = useGameStore((s) => s.handbrake)
   const track = useRef<HTMLDivElement>(null)
   const knob = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ active: boolean; idx: number }>({ active: false, idx: 0 })
+  const hint = useRef<HTMLDivElement>(null)
+  const dragging = useRef(false)
+  const pick = useRef(0)
   const st = useGameStore.getState
 
-  const slotFromY = (clientY: number) => {
-    const r = track.current!.getBoundingClientRect()
-    const t = (clientY - r.top) / r.height
-    return Math.max(0, Math.min(slots.length - 1, Math.round(t * (slots.length - 1))))
-  }
-  const placeKnob = (idx: number) => {
-    if (knob.current) knob.current.style.top = `${(idx / (slots.length - 1)) * 100}%`
+  const place = (x: number, y: number) => {
+    const k = knob.current
+    if (!k) return
+    k.style.left = pct(x)
+    k.style.top = pct(y)
   }
 
-  // follow the actual gear (auto shifts, keyboard shifts) when not dragging
+  // follow the real gear (automatic shifts, keyboard) while the knob is not being dragged
   useEffect(() => {
     let raf = 0
+    let shown = ''
     const loop = () => {
       raf = requestAnimationFrame(loop)
-      if (drag.current.active) return
       const d = vehicleRefs.controller?.drivetrain
       if (!d) return
-      const g = d.leverGear
-      const idx = slots.indexOf(manual ? g : g >= 1 ? 1 : g)
-      if (idx >= 0) placeKnob(idx)
+      if (hint.current) {
+        const h = manual ? (d.hint > 0 ? '▲ SHIFT UP' : d.hint < 0 ? '▼ SHIFT DOWN' : '') : ''
+        if (h !== shown) {
+          hint.current.textContent = h
+          hint.current.className = h ? 'gb-hint on' : 'gb-hint'
+          shown = h
+        }
+      }
+      if (dragging.current) return
+      if (manual) {
+        const p = spot(d.leverGear)
+        place(p.x, p.y)
+      } else {
+        const u = Math.max(0, SELECTORS.indexOf(d.selector)) / (SELECTORS.length - 1)
+        if (wide) place(u, 0.5)
+        else place(0.5, u)
+      }
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
-  }, [manual]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [manual, wide])
 
+  const move = (e: RPointerEvent) => {
+    const r = track.current!.getBoundingClientRect()
+    const x = clamp01((e.clientX - r.left) / r.width)
+    const y = clamp01((e.clientY - r.top) / r.height)
+    if (!manual) {
+      pick.current = Math.round((wide ? x : y) * (SELECTORS.length - 1))
+      const u = pick.current / (SELECTORS.length - 1)
+      if (wide) place(u, 0.5)
+      else place(0.5, u)
+      return
+    }
+    // the knob runs in the gate: free along the neutral rail, otherwise up or down a column
+    const col = Math.round(x * 2) / 2
+    if (Math.abs(y - 0.5) < 0.2) {
+      pick.current = 0
+      place(x, 0.5)
+    } else {
+      const row = y < 0.5 ? 0 : 1
+      pick.current = GATE.find((g) => g.x === col && g.y === row)?.gear ?? 0
+      place(col, y)
+    }
+  }
   const onDown = (e: RPointerEvent) => {
     e.preventDefault()
     track.current!.setPointerCapture(e.pointerId)
-    drag.current = { active: true, idx: slotFromY(e.clientY) }
-    placeKnob(drag.current.idx)
+    dragging.current = true
+    move(e)
   }
   const onMove = (e: RPointerEvent) => {
-    if (!drag.current.active) return
-    drag.current.idx = slotFromY(e.clientY)
-    placeKnob(drag.current.idx)
+    if (dragging.current) move(e)
   }
   const onUp = () => {
-    if (!drag.current.active) return
-    drag.current.active = false
-    st().setGear(slots[drag.current.idx])
+    if (!dragging.current) return
+    dragging.current = false
+    if (manual) st().setGear(pick.current)
+    else st().setSelector(SELECTORS[pick.current])
   }
+  const onCancel = () => {
+    dragging.current = false
+  }
+  const gate = { onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: onCancel }
 
   return (
-    <div className="lever">
-      <div className="lever-mode">
-        <button className={manual ? '' : 'on'} onClick={() => st().toggleTransmission()} title="Automatic / manual (T)">{manual ? 'M' : 'A'}</button>
-        <button className={lowRange ? 'on warn' : ''} onClick={() => st().toggleLowRange()} title="Transfer case (L)">{lowRange ? 'L' : 'H'}</button>
+    <div className={`gearbox ${wide ? 'wide' : ''} ${manual ? 'is-manual' : 'is-auto'}`}>
+      <div className="gb-mode">
+        <button className={manual ? '' : 'on'} onClick={() => st().setTransmission('auto')} title="Automatic (T)">AUTO</button>
+        <button className={manual ? 'on' : ''} onClick={() => st().setTransmission('manual')} title="Manual (T)">MANUAL</button>
       </div>
-      <div className="lever-gate" style={{ height: `${slots.length * 1.25 + 1.4}rem` }}>
-        <div className="lever-labels">
-          {labels.map((l, i) => (
-            <span
-              key={i}
-              style={{ top: `${(i / (slots.length - 1)) * 100}%` }}
-              onPointerDown={(e) => {
-                e.stopPropagation()
-                st().setGear(slots[i])
-              }}
-            >
-              {l}
-            </span>
-          ))}
-        </div>
-        <div ref={track} className="lever-track" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
-          <div ref={knob} className="lever-knob" />
+      <div className="gb-body">
+        {manual ? (
+          <div className="gb-gate">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden><path d="M0 0V100M50 0V100M100 0V100M0 50H100" /></svg>
+            <div ref={track} className="gb-track" {...gate}>
+              {GATE.map((g) => <span key={g.gear} style={{ left: pct(g.x), top: pct(g.y) }}>{g.label}</span>)}
+              <span className="gb-n" style={{ left: '25%', top: '50%' }}>N</span>
+              <div ref={knob} className="gb-knob" />
+            </div>
+          </div>
+        ) : (
+          <div className="gb-gate auto">
+            <div ref={track} className="gb-track" {...gate}>
+              {SELECTORS.map((l, i) => <span key={l} style={wide ? { left: pct(i / (SELECTORS.length - 1)), top: '50%' } : { left: '50%', top: pct(i / (SELECTORS.length - 1)) }}>{l}</span>)}
+              <div ref={knob} className="gb-knob" />
+            </div>
+          </div>
+        )}
+        <div className="gb-side">
+          <button className={lowRange ? 'on warn' : ''} onClick={() => st().toggleLowRange()} title="Transfer case (L)">{lowRange ? 'LOW' : 'HIGH'}</button>
+          <button className={handbrake ? 'on red' : ''} aria-pressed={handbrake} onClick={() => st().toggleHandbrake()} title="Handbrake (Space)">(P)<small>{handbrake ? 'ON' : 'OFF'}</small></button>
         </div>
       </div>
+      <div ref={hint} className="gb-hint" />
     </div>
   )
 }

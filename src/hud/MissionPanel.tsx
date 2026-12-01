@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { stageRuntime, telemetry } from '../game/runtime'
+import { stageRuntime } from '../game/runtime'
 import { useGameStore } from '../game/store'
-import { getStage, goalLabel, goalMet, type MissionGoal } from '../game/stages'
+import { getStage, goalLabel, goalMet, missionState, type MissionGoal } from '../game/stages'
 import { Icon } from '../ui/common'
 
 const INTRO_MS = 7000
@@ -30,7 +30,7 @@ export function MissionPanel({ touch }: { touch: boolean }) {
   const m = stage.mission
   if (!m || !stageRuntime.active || phase !== 'playing') return null
   const total = stageRuntime.total
-  const state = { elapsed: stageRuntime.elapsed, total, damage: telemetry.damage, recoveries: stageRuntime.recoveries, winchUses: stageRuntime.winchUses }
+  const state = missionState()
   const row = (g: MissionGoal, i: number) => {
     const ok = goalMet(g, state)
     return (

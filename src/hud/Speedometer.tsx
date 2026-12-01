@@ -26,11 +26,12 @@ const rpmAngle = (rpm: number) => START + (Math.min(MAX_RPM, rpm) / MAX_RPM) * S
 const TICKS = Array.from({ length: MAX_KMH / 5 + 1 }, (_, i) => i * 5)
 const RPM_MARKS = [0, 1, 2, 3, 4, 5]
 
-type Lamp = 'fwd' | 'low' | 'tcs' | 'light' | 'brake'
+type Lamp = 'fwd' | 'low' | 'tcs' | 'light' | 'brake' | 'hand'
 const LAMPS: { id: Lamp; label: string; x: number; y: number }[] = [
   { id: 'fwd', label: '4WD', x: 107, y: 104 },
   { id: 'low', label: 'LOW', x: 153, y: 104 },
   { id: 'tcs', label: 'TCS', x: 130, y: 92 },
+  { id: 'hand', label: 'HAND', x: 130, y: 107 },
   { id: 'light', label: 'LIGHT', x: 97, y: 150 },
   { id: 'brake', label: 'BRAKE', x: 163, y: 150 },
 ]
@@ -83,7 +84,7 @@ export function Speedometer() {
       set('r', rpmArc, 'stroke-dasharray', `${f(rp)} 200`)
       set('rc', rpmArc, 'class', shownRpm > VEHICLE.engine.redlineRpm - 100 ? 'sp-rpm hot' : shownRpm > 3400 ? 'sp-rpm warm' : 'sp-rpm')
       set('s', speed, 'text', String(Math.round(v)))
-      set('g', gear, 'text', T.shifting ? '–' : T.gear === -1 ? 'R' : T.gear === 0 ? 'N' : st.transmission === 'manual' ? String(T.gear) : `D${T.gear}`)
+      set('g', gear, 'text', T.shifting && st.transmission === 'manual' ? '–' : T.gearLabel)
       set('gb', gearBox, 'class', T.shifting ? 'sp-gear shifting' : T.gear === -1 ? 'sp-gear rev' : 'sp-gear')
       const fuelPct = (T.fuelLiters / T.fuelCapacity) * 100
       set('f', fuel, 'stroke-dasharray', `${f(fuelPct)} 200`)
@@ -97,6 +98,7 @@ export function Speedometer() {
       lamp('tcs', T.tcsActive, 'amber')
       lamp('light', lighting.headlightsOn, 'blue')
       lamp('brake', T.brake > 0.2, 'red')
+      lamp('hand', st.handbrake, 'red')
     }
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)

@@ -13,9 +13,13 @@ export interface WheelConfig {
   left: boolean
 }
 
+export type TyreKind = 'all' | 'mud' | 'rock'
+
 export const BASE_TORQUE_CURVE: [number, number][] = [
   [0, 120], [800, 165], [1500, 240], [2400, 290], [3400, 280], [4200, 240], [4800, 170],
 ]
+
+export const BASE_FINAL_DRIVE = 4.3
 
 export const VEHICLE = {
   mass: 1950,
@@ -67,6 +71,9 @@ export const VEHICLE = {
   tire: {
     /** grip multiplier on top of the surface friction coefficient */
     grip: 1.0,
+    /** extra friction of the fitted tyre on grass, dirt, rock, mud, wood (set per truck) */
+    bonus: [0, 0, 0, 0, 0],
+    tread: 'all' as TyreKind,
     /** Pacejka-style lateral curve: F = mu·N·sin(C·atan(B·α)) */
     B: 9,
     C: 1.35,
@@ -99,7 +106,7 @@ export const VEHICLE = {
     /** [rpm, N·m] */
     torqueCurve: BASE_TORQUE_CURVE.map((p) => [...p]) as [number, number][],
     /** friction / compression braking torque at redline */
-    engineBrakeTorque: 95,
+    engineBrakeTorque: 62,
     responsiveness: 5,
     /** how quickly torque builds when the throttle opens (1/s) – boost, intake and driveline wind-up */
     torqueRise: 3.2,
@@ -108,23 +115,42 @@ export const VEHICLE = {
   },
 
   transmission: {
-    reverse: 3.7,
-    ratios: [0, 4.17, 2.34, 1.52, 1.14, 0.87],
-    finalDrive: 4.3,
+    reverse: 6.2,
+    /** short truck gearing: about 26, 47, 75 km/h at the limiter in 1st, 2nd, 3rd */
+    ratios: [0, 7.0, 3.9, 2.45, 1.65, 1.2],
+    finalDrive: BASE_FINAL_DRIVE,
     /** governed top speed */
-    topSpeedKmh: 95,
+    topSpeedKmh: 85,
     lowRange: 2.72,
     efficiency: 0.88,
     shiftTime: 0.55,
+    /** manual: lever travel with the clutch open, then the time the clutch takes to bite */
+    manualShiftTime: 0.4,
+    clutchTime: 0.45,
     shiftCooldown: 1.2,
     /** upshift rpm at zero / full throttle */
     upshift: [1950, 3600],
     /** must stay well below the rpm right after an upshift (≈ 0.56 × upshift for 1→2) */
     downshift: [1000, 1550],
-    /** electronic limiter in reverse (≈ 24 km/h) */
+    /** electronic limiter in reverse (≈ 14 km/h) */
     reverseLimiterRpm: 2250,
-    /** LOW range is a crawler range: the gearbox holds 1st–2nd (≈ 30 km/h max) */
+    /** LOW range is a crawler range: the gearbox holds 1st–2nd (≈ 17 km/h max) */
     lowRangeMaxGear: 2,
+  },
+
+  /**
+   * How briskly a heavy truck gathers speed (m/s² at full throttle, per gear).
+   * Only the part of the drive force that would accelerate it harder than this
+   * is held back: hills, mud and obstacles always get the force they need.
+   */
+  launch: {
+    perGear: [0, 1.15, 1.0, 0.82, 0.65, 0.5],
+    reverse: 0.8,
+    lowRange: 0.75,
+    /** engine tune of the fitted truck */
+    scale: 1,
+    /** extra force (m/s²) that builds up when the truck is stuck against something */
+    stuckPush: 6,
   },
 
   /** Accelerator pedal: how fast it can travel (1/s). A key press sinks the pedal progressively. */

@@ -3,8 +3,9 @@ import { touchInput } from '../game/runtime'
 import { useGameStore } from '../game/store'
 import { Icon } from '../ui/common'
 import { SteeringSlider, SteeringWheel, TiltSteering } from './TouchSteering'
+import { GearLever } from './GearLever'
 
-type Hold = 'left' | 'right' | 'gas' | 'brake' | 'hb' | 'down' | 'up' | 'horn'
+type Hold = 'left' | 'right' | 'gas' | 'brake' | 'down' | 'up' | 'horn'
 
 /**
  * On-screen controls for phones and tablets. Every button tracks its own
@@ -16,11 +17,12 @@ export function TouchControls() {
   const lowRange = useGameStore((s) => s.lowRange)
   const manual = useGameStore((s) => s.transmission === 'manual')
   const steerMode = useGameStore((s) => s.steerMode)
+  const handbrake = useGameStore((s) => s.handbrake)
   const held = useRef(new Set<Hold>())
   // never leave a pedal stuck down when the controls disappear (pause, results)
   useEffect(() => () => {
     held.current.clear()
-    Object.assign(touchInput, { steer: 0, throttle: 0, brake: 0, handbrake: false, inflate: false, deflate: false, winchIn: false, winchOut: false, horn: false })
+    Object.assign(touchInput, { steer: 0, throttle: 0, brake: 0, inflate: false, deflate: false, winchIn: false, winchOut: false, horn: false })
   }, [])
 
   const sync = () => {
@@ -30,7 +32,6 @@ export function TouchControls() {
     if (g.steerMode === 'buttons') touchInput.steer = ((h.has('left') ? 1 : 0) - (h.has('right') ? 1 : 0)) * Math.min(1, g.steerSens)
     touchInput.throttle = h.has('gas') ? 1 : 0
     touchInput.brake = h.has('brake') ? 1 : 0
-    touchInput.handbrake = h.has('hb')
     touchInput.deflate = h.has('down')
     touchInput.inflate = h.has('up')
     touchInput.horn = h.has('horn')
@@ -79,18 +80,19 @@ export function TouchControls() {
         {steerMode === 'tilt' && <TiltSteering />}
       </div>
 
-      <div className="touch-actions">
-        <button className={`tbtn small ${fourWD ? 'on' : ''}`} {...tap(() => st().toggle4WD())}>{fourWD ? '4WD' : '2WD'}</button>
-        <button className={`tbtn small ${lowRange ? 'on warn' : ''}`} {...tap(() => st().toggleLowRange())}>{lowRange ? 'LOW' : 'HIGH'}</button>
-        <div className="psi-btns">
+      {/* right-hand stack above the pedals: gear console, winch + horn, drive modes + tyres */}
+      <div className="touch-stack">
+        <div className="panel drive touch-gear"><GearLever wide /></div>
+        <div className="touch-row">
+          <button className="tbtn small winch" {...tap(() => st().toggleWinch())}><Icon name="hook" /> WINCH</button>
+          <button className="tbtn small" aria-label="Horn" {...hold('horn')}><Icon name="horn" /></button>
+        </div>
+        <div className="touch-row">
+          <button className={`tbtn small ${fourWD ? 'on' : ''}`} {...tap(() => st().toggle4WD())}>{fourWD ? '4WD' : '2WD'}</button>
+          <button className={`tbtn small ${lowRange ? 'on warn' : ''}`} {...tap(() => st().toggleLowRange())}>{lowRange ? 'LOW' : 'HIGH'}</button>
           <button className="tbtn small" aria-label="Deflate tyres" {...hold('down')}>PSI <Icon name="minus" /></button>
           <button className="tbtn small" aria-label="Inflate tyres" {...hold('up')}>PSI <Icon name="plus" /></button>
         </div>
-      </div>
-
-      <div className="touch-winch">
-        <button className="tbtn small winch" {...tap(() => st().toggleWinch())}><Icon name="hook" /> WINCH</button>
-        <button className="tbtn small" aria-label="Horn" {...hold('horn')}><Icon name="horn" /></button>
       </div>
 
       {manual && (
@@ -101,7 +103,7 @@ export function TouchControls() {
       )}
 
       <div className="touch-pedals">
-        <button className="tbtn hb" {...hold('hb')}>HB</button>
+        <button className={`tbtn hb ${handbrake ? 'on' : ''}`} aria-pressed={handbrake} {...tap(() => st().toggleHandbrake())}>HB<small>{handbrake ? 'ON' : 'OFF'}</small></button>
         <button className="tbtn pedal brake" {...hold('brake')}><i /><span>BRAKE</span></button>
         <button className="tbtn pedal gas" {...hold('gas')}><i /><span>GAS</span></button>
       </div>

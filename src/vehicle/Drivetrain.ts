@@ -22,6 +22,12 @@ export function engineTorqueAt(rpm: number): number {
   return c[c.length - 1][1]
 }
 
+/** Positions of the automatic selector. 2 and 1 hold the box in the low gears. */
+export type Selector = 'P' | 'R' | 'N' | 'D' | '2' | '1'
+export const SELECTORS: Selector[] = ['P', 'R', 'N', 'D', '2', '1']
+/** Why a shift was refused: rolling the wrong way / too fast, or it would over-rev the engine. */
+export type ShiftResult = 'ok' | 'moving' | 'overrev'
+
 /**
  * Engine + torque converter + 5-speed automatic + 2-speed transfer case.
  * Produces the total drive torque at the wheels from throttle and wheel speed.
@@ -29,8 +35,16 @@ export function engineTorqueAt(rpm: number): number {
 export class Drivetrain {
   /** -1 = reverse, 0 = neutral, 1..5 forward */
   gear = 1
-  /** manual gearbox: no automatic shifting */
+  /** manual gearbox: no automatic shifting, dry clutch instead of a torque converter */
   manual = false
+  /** automatic selector position */
+  selector: Selector = 'D'
+  /** manual clutch: 0 = open, 1 = fully engaged */
+  clutch = 1
+  /** manual shift light: 1 = shift up, -1 = shift down */
+  hint: -1 | 0 | 1 = 0
+  private groundOmega = 0
+  private low = false
   rpm = E.idleRpm
   fuel: number = F.capacity
   shifting = false
@@ -45,6 +59,9 @@ export class Drivetrain {
   reset(fullTank: boolean) {
     this.gear = 1
     this.pendingGear = 1
+    this.selector = 'D'
+    this.clutch = 1
+    this.hint = 0
     this.rpm = E.idleRpm
     this.shiftTimer = 0
     this.cooldown = 0
@@ -59,7 +76,9 @@ export class Drivetrain {
   }
 
   get gearLabel(): string {
-    return this.gear === -1 ? 'R' : this.gear === 0 ? 'N' : String(this.gear)
+    if (this.manual) return this.gear === -1 ? 'R' : this.gear === 0 ? 'N' : String(this.gear)
+    if (this.selector === 'D') return `D${Math.max(1, this.gear)}`
+    return this.selector
   }
 
   /** Where the gear lever sits (the gear being shifted into counts). */
@@ -71,39 +90,63 @@ export class Drivetrain {
     return T.ratios.length - 1
   }
 
-  /**
-   * Lever input. Manual: any of R, N, 1–5 (sequential +/- or dragging the lever).
-   * Automatic: R, N or D (1).
-   */
-  shiftManual(target: number, mode: 'auto' | 'manual') {
-    if (mode === 'auto') {
-      const g = target < 0 ? -1 : target === 0 ? 0 : 1
-      if (g === -1 || g === 0) {
-        this.gear = this.pendingGear = g
-        this.shifting = false
-      } else if (this.gear <= 0) {
-        this.gear = this.pendingGear = 1
-        this.shifting = false
-      }
-      return
+  get inPark(): boolean {
+    return !this.manual && this.selector === 'P'
+  }
+
+  /** Switch between the two gearboxes, keeping the direction that is engaged. */
+  setManual(on: boolean) {
+    if (on === this.manual) return
+    this.manual = on
+    this.clutch = 1
+    this.hint = 0
+    this.selector = this.gear === -1 ? 'R' : this.gear === 0 ? 'N' : 'D'
+  }
+
+  /** Automatic selector. Refuses anything that would wreck a real gearbox. */
+  select(sel: Selector): ShiftResult {
+    const v = this.groundOmega * VEHICLE.wheelRadius
+    if (sel === 'P' && Math.abs(v) > 1) return 'moving'
+    if (sel === 'R' && v > 2) return 'moving'
+    if ((sel === 'D' || sel === '2' || sel === '1') && v < -2) return 'moving'
+    this.selector = sel
+    if (sel === 'P' || sel === 'N' || sel === 'R') {
+      this.gear = this.pendingGear = sel === 'R' ? -1 : 0
+      this.shifting = false
+    } else if (this.gear <= 0) {
+      this.gear = this.pendingGear = 1
+      this.shifting = false
     }
+    return 'ok'
+  }
+
+  /** Manual lever: R (-1), N (0) or 1–5. */
+  shiftManual(target: number): ShiftResult {
     const g = Math.max(-1, Math.min(this.maxGear, Math.round(target)))
-    if (g === this.leverGear) return
+    if (g === this.leverGear) return 'ok'
+    const v = this.groundOmega * VEHICLE.wheelRadius
+    if (g === -1 && v > 1.5) return 'moving'
+    if (g > 0 && v < -2.5) return 'moving'
+    if (g > 0 && Math.abs(this.groundOmega) * this.ratio(g, this.low) * RAD_TO_RPM > E.limiterRpm + 250) return 'overrev'
+    this.clutch = 0
     if (g <= 0 || this.gear <= 0) {
-      // into / out of reverse and neutral: no shift delay needed
+      // into / out of reverse and neutral: no synchroniser to wait for
       this.gear = this.pendingGear = g
       this.shifting = false
-      return
+      return 'ok'
     }
     this.beginShift(g)
+    return 'ok'
   }
 
   /** Driver selects drive direction (only called when nearly stopped). */
   selectDirection(reverse: boolean) {
+    if (this.inPark) return
     const g = reverse ? -1 : 1
     if (this.gear === g || (!reverse && this.gear > 0)) return
     this.gear = g
     this.pendingGear = g
+    this.selector = reverse ? 'R' : 'D'
     this.shiftTimer = 0
     this.shifting = false
   }
@@ -116,6 +159,10 @@ export class Drivetrain {
    */
   update(dt: number, throttleIn: number, wheelOmega: number, groundOmega: number, lowRange: boolean): number {
     const outOfFuel = this.fuel <= 0
+    this.groundOmega = groundOmega
+    this.low = lowRange
+    // the clutch bites gradually after every manual shift
+    if (this.manual) this.clutch = this.shifting ? 0 : Math.min(1, this.clutch + dt / T.clutchTime)
     // speed governor: fades the throttle out over the last 10 km/h
     const kmh = Math.abs(groundOmega) * VEHICLE.wheelRadius * 3.6
     const throttle = outOfFuel ? 0 : throttleIn * clamp((T.topSpeedKmh - kmh) / 10, 0, 1)
@@ -132,12 +179,20 @@ export class Drivetrain {
     this.rpm = clamp(this.rpm, outOfFuel ? 0 : E.idleRpm * 0.9, E.limiterRpm + 150)
 
     const converterSlip = this.rpm > 1 ? clamp(1 - turbineRpm / this.rpm, 0, 1) : 0
-    const multiplication = 1 + E.converterMultiplication * converterSlip
+    // a slipping dry clutch multiplies far less than a torque converter
+    const multiplication = 1 + E.converterMultiplication * (this.manual ? 0.35 : 1) * converterSlip
 
     let torque = engineTorqueAt(this.rpm) * throttle
     if (this.rpm >= E.limiterRpm) torque = 0
     if (this.gear === -1 && this.rpm >= T.reverseLimiterRpm) torque = 0
-    if (this.shifting) torque *= 0.15
+    if (this.manual) {
+      torque *= this.clutch
+      // too high a gear for the speed: the engine lugs instead of pulling
+      if (this.gear >= 2) torque *= clamp(turbineRpm / (E.idleRpm + 150), this.gear === 2 ? 0.65 : 0.35, 1)
+      this.hint = this.shifting || this.gear < 1 ? 0
+        : this.rpm > 3300 && this.gear < this.maxGear ? 1
+        : turbineRpm < 1050 && this.gear > 1 ? -1 : 0
+    } else if (this.shifting) torque *= 0.15
     // torque builds up gradually and drops away quickly
     this.engineTorque += (torque - this.engineTorque) * (1 - Math.exp(-dt * (torque > this.engineTorque ? E.torqueRise : 14)))
     torque = this.engineTorque
@@ -147,7 +202,7 @@ export class Drivetrain {
 
     // engine braking when coasting in gear (wheels drive the engine)
     if (throttle < 0.05 && turbineRpm > E.idleRpm + 100) {
-      const brake = E.engineBrakeTorque * clamp(turbineRpm / E.redlineRpm, 0.2, 1.2)
+      const brake = E.engineBrakeTorque * (this.manual ? 1.3 * this.clutch : 1) * clamp(turbineRpm / E.redlineRpm, 0.2, 1.2)
       wheelTorque -= dir * brake * ratio * T.efficiency
     }
 
@@ -176,9 +231,12 @@ export class Drivetrain {
     const rpmIn = (g: number) => Math.max(0, groundOmega) * this.ratio(g, lowRange) * RAD_TO_RPM
     const up = lerp(T.upshift[0], T.upshift[1], throttle)
     const down = lerp(T.downshift[0], T.downshift[1], throttle)
-    const maxGear = lowRange ? T.lowRangeMaxGear : T.ratios.length - 1
+    const limit = this.selector === '1' ? 1 : this.selector === '2' ? 2 : this.maxGear
+    const maxGear = Math.min(limit, lowRange ? T.lowRangeMaxGear : this.maxGear)
     if (this.gear > maxGear) {
-      this.beginShift(maxGear)
+      // come down to the selected gear, but never past what the engine can rev
+      if (rpmIn(maxGear) < E.limiterRpm) this.beginShift(maxGear)
+      else if (rpmIn(this.gear - 1) < E.limiterRpm) this.beginShift(this.gear - 1)
       return
     }
     // in LOW range hold the gear while coasting for engine-braked descents
@@ -190,6 +248,6 @@ export class Drivetrain {
   private beginShift(gear: number) {
     this.pendingGear = gear
     this.shifting = true
-    this.shiftTimer = T.shiftTime
+    this.shiftTimer = this.manual ? T.manualShiftTime : T.shiftTime
   }
 }

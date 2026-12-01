@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { FPS_CAPS, useGameStore, type FpsCap, type SteerMode, type TouchSetting, type Transmission } from '../game/store'
 import { detectTier, QUALITY_LABELS, type QualitySetting } from '../game/quality'
 import { LEVELS, currentLevel } from '../game/stages'
-import { useAudioSettings, type VolumeKey } from '../audio/audioSettings'
-import { getTruck } from '../vehicle/trucks'
+import { SOUND_KEYS, SOUND_SWITCHES, useAudioSettings, type VolumeKey } from '../audio/audioSettings'
+import { useTruckSpec } from '../vehicle/trucks'
 import { ControlsHelp } from './ControlsHelp'
 import { SuspensionPanel } from './SuspensionPanel'
 import { Garage } from './Garage'
 import { Logo, MenuBackdrop } from './art'
-import { fullscreenSupported, toggleFullscreen, useTouchMode, Icon, type IconName } from './common'
+import { fullscreenSupported, toggleFullscreen, useTouchMode, Icon, RotateButton, type IconName } from './common'
+import type { ScreenMode } from './screen'
 
 export function Segmented<T extends string>({ value, options, labels, onChange }: { value: T; options: T[]; labels: Record<T, string>; onChange: (v: T) => void }) {
   return (
@@ -34,6 +35,31 @@ function VolumeSlider({ label, id }: { label: string; id: VolumeKey }) {
   )
 }
 
+/** One switch per kind of sound. */
+function SoundSwitches() {
+  const on = useAudioSettings((s) => s.on)
+  const toggle = useAudioSettings((s) => s.toggle)
+  const setAll = useAudioSettings((s) => s.setAll)
+  return (
+    <>
+      <div className="setting">
+        <span>Sounds</span>
+        <div className="sound-all">
+          <button className="btn small" onClick={() => setAll(true)}><Icon name="sound" /> All on</button>
+          <button className="btn small" onClick={() => setAll(false)}><Icon name="mute" /> All off</button>
+        </div>
+      </div>
+      <div className="switches">
+        {SOUND_KEYS.map((k) => (
+          <button key={k} role="switch" aria-checked={on[k]} className={`switch ${on[k] ? 'on' : ''}`} onClick={() => toggle(k)}>
+            <span>{SOUND_SWITCHES[k]}</span><i />
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
+
 type Tab = 'graphics' | 'sound' | 'driving' | 'suspension'
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'graphics', label: 'Graphics', icon: 'sun' },
@@ -55,11 +81,16 @@ export function SettingsPanel() {
   const showFps = useGameStore((s) => s.showFps)
   const setShowFps = useGameStore((s) => s.setShowFps)
   const transmission = useGameStore((s) => s.transmission)
-  const toggleTransmission = useGameStore((s) => s.toggleTransmission)
+  const setTransmission = useGameStore((s) => s.setTransmission)
+  const unlockAll = useGameStore((s) => s.unlockAll)
+  const setUnlockAll = useGameStore((s) => s.setUnlockAll)
   const steerMode = useGameStore((s) => s.steerMode)
   const setSteerMode = useGameStore((s) => s.setSteerMode)
   const steerSens = useGameStore((s) => s.steerSens)
   const setSteerSens = useGameStore((s) => s.setSteerSens)
+  const screenMode = useGameStore((s) => s.screenMode)
+  const setScreenMode = useGameStore((s) => s.setScreenMode)
+  const touchMode = useTouchMode()
   const fpsLabels = Object.fromEntries(FPS_CAPS.map((f) => [String(f), f === 0 ? 'V-Sync' : String(f)])) as Record<string, string>
   return (
     <div className="settings">
@@ -77,6 +108,15 @@ export function SettingsPanel() {
             <Segmented<QualitySetting> value={quality} options={['auto', 'low', 'medium', 'high', 'ultra']} labels={QUALITY_LABELS} onChange={setQuality} />
           </div>
           <p className="setting-note">Auto picked <b>{QUALITY_LABELS[detectTier()]}</b> for this device. <b>Extreme</b> is for strong gaming GPUs.</p>
+          {touchMode && (
+            <>
+              <div className="setting">
+                <span>Screen rotation</span>
+                <Segmented<ScreenMode> value={screenMode} options={['auto', 'portrait', 'landscape']} labels={{ auto: 'Auto', portrait: 'Vertical', landscape: 'Horizontal' }} onChange={setScreenMode} />
+              </div>
+              <p className="setting-note">Auto follows the way you hold the device.</p>
+            </>
+          )}
           <div className="setting">
             <span>FPS limit</span>
             <Segmented<string> value={String(fpsCap)} options={FPS_CAPS.map(String)} labels={fpsLabels} onChange={(v) => setFpsCap(Number(v) as FpsCap)} />
@@ -96,6 +136,7 @@ export function SettingsPanel() {
           <VolumeSlider label="Master volume" id="master" />
           <VolumeSlider label="Engine" id="engine" />
           <VolumeSlider label="Tyres, effects & nature" id="world" />
+          <SoundSwitches />
         </>
       )}
       {tab === 'suspension' && <SuspensionPanel />}
@@ -103,7 +144,11 @@ export function SettingsPanel() {
         <>
           <div className="setting">
             <span>Gearbox</span>
-            <Segmented<Transmission> value={transmission} options={['auto', 'manual']} labels={{ auto: 'Automatic', manual: 'Manual' }} onChange={(v) => v !== transmission && toggleTransmission()} />
+            <Segmented<Transmission> value={transmission} options={['auto', 'manual']} labels={{ auto: 'Automatic', manual: 'Manual' }} onChange={setTransmission} />
+          </div>
+          <div className="setting">
+            <span>Levels</span>
+            <Segmented<'one' | 'all'> value={unlockAll ? 'all' : 'one'} options={['one', 'all']} labels={{ one: 'Unlock one by one', all: 'All open' }} onChange={(v) => setUnlockAll(v === 'all')} />
           </div>
           <div className="setting">
             <span>Touch controls</span>
@@ -133,11 +178,12 @@ export function MainMenu() {
   const progress = useGameStore((s) => s.progress)
   const truckId = useGameStore((s) => s.truckId)
   const setStage = useGameStore((s) => s.setStage)
+  useGameStore((s) => s.unlockAll)
   const touch = useTouchMode()
   const [panel, setPanel] = useState<Panel>('none')
   const toggle = (p: Panel) => setPanel((cur) => (cur === p ? 'none' : p))
 
-  const truck = getTruck(truckId)
+  const truck = useTruckSpec(truckId)
   const level = currentLevel(progress)
   const stars = LEVELS.reduce((n, l) => n + (progress[l.id] ?? 0), 0)
   const done = LEVELS.filter((l) => progress[l.id]).length
@@ -153,6 +199,7 @@ export function MainMenu() {
         <div className="home-stats">
           <span className="stat-chip"><Icon name="star" filled /> {stars} / {LEVELS.length * 3}</span>
           <span className="stat-chip"><Icon name="flag" /> {done} / {LEVELS.length}</span>
+          <RotateButton />
           {fullscreenSupported() && (
             <button className="icon-btn" onClick={toggleFullscreen} title="Fullscreen"><Icon name="fullscreen" /></button>
           )}

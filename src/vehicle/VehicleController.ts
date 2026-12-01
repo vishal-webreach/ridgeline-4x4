@@ -68,6 +68,17 @@ export class VehicleController {
   private hasPrevVel = false
   /** integral term of the auto throttle */
   private cruiseI = 0
+  /** standing still on the brakes: position and heading are held exactly (static friction) */
+  parked = false
+  private parkTime = 0
+  private parkAt = new Vector3()
+  private parkFwd = new Vector3()
+  private com = new Vector3()
+  private hbDrag = 0
+  private slope = 0
+  private stuckTime = 0
+  private push = 0
+  private gearHint = 0
 
   constructor(rapier: RapierModule) {
     this.ray = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
@@ -138,12 +149,15 @@ export class VehicleController {
     this.applyAntiRoll(0, 1, VEHICLE.antiRoll.front)
     this.applyAntiRoll(2, 3, VEHICLE.antiRoll.rear)
 
+    this.updatePark(body, dt, mass)
+
     // ---- drivetrain ------------------------------------------------------------
     const driven = fourWD ? this.wheels : this.rearWheels
     let omegaSum = 0
     for (const w of driven) omegaSum += w.omega
     const power = 1 - telemetry.damage * VEHICLE.damage.powerLoss
-    const wheelTorque = this.drivetrain.update(dt, this.throttle * this.tcs * power, omegaSum / driven.length, speed / R, lowRange)
+    const engineTorque = this.drivetrain.update(dt, this.throttle * this.tcs * power, omegaSum / driven.length, speed / R, lowRange)
+    const wheelTorque = this.limitLaunch(dt, engineTorque, speed, mass, lowRange)
     const ratio = this.drivetrain.ratio(this.drivetrain.gear, lowRange)
     // locked differentials: all driven wheels turn together, so tyres + engine
     // (reflected through the gearing) spin up as one rotating body
@@ -237,6 +251,11 @@ export class VehicleController {
       this.impulse.copy(this.up).multiplyScalar(w.force * dt)
       body.applyImpulseAtPoint(this.impulse, this.anchor, true)
 
+      if (this.parked) {
+        // updatePark already holds the truck: no tyre forces, so nothing can creep
+        w.spinExtra = w.driveTorque = w.omega = w.slip = 0
+        continue
+      }
       const alpha = lateralForce(c, dt, this.handbrake)
       // tyre forces act between contact patch and hub (limits unrealistic roll-over torque)
       this.point.copy(w.contactPoint).lerp(this.anchor.addScaledVector(this.down, w.length), 0.6)
@@ -251,6 +270,7 @@ export class VehicleController {
       slip = Math.max(slip, w.slip)
     }
     // airborne driven wheels turn with the grounded ones (locked differentials)
+    if (this.parked) this.groupSpin = 0
     if (gripping > 0) for (const w of driven) if (!w.grounded) w.omega = groundedOmega
     for (const w of this.wheels) w.spinAngle = (w.spinAngle + w.omega * dt) % (Math.PI * 2)
 
@@ -284,8 +304,86 @@ export class VehicleController {
 
   // -------------------------------------------------------------------------
 
+  /**
+   * Keeps the truck's acceleration to that of a heavy 4x4. The allowed drive
+   * force is slope + rolling drag + mass × launch rate, so climbing and pulling
+   * power stay untouched; held against a rock it keeps building until it climbs.
+   */
+  private limitLaunch(dt: number, torque: number, speed: number, mass: number, lowRange: boolean) {
+    const gear = this.drivetrain.gear
+    const dir = gear === -1 ? -1 : 1
+    const L = VEHICLE.launch
+    this.slope += (this.fwd.y - this.slope) * Math.min(1, dt * 6)
+    const stuck = this.throttle > 0.4 && gear !== 0 && !this.handbrake && Math.abs(speed) < 0.7
+    this.stuckTime = stuck ? this.stuckTime + dt : 0
+    this.push = this.stuckTime > 1.2 ? Math.min(1, this.push + dt * 0.4) : Math.max(0, this.push - dt * 2.5)
+    const drive = torque * dir
+    if (drive <= 0 || gear === 0) return torque
+    let drag = 0
+    for (const w of this.wheels) if (w.grounded) drag += w.surfaceRolling * w.force
+    const A = VEHICLE.aero
+    drag += 0.5 * A.airDensity * A.dragArea * speed * speed
+    const rate = (gear === -1 ? L.reverse : L.perGear[gear]) * L.scale * (lowRange ? L.lowRange : 1)
+    const force = mass * (rate * this.throttle + L.stuckPush * this.push) + mass * -this.gravity.y * this.slope * dir + drag
+    return Math.min(drive, Math.max(mass * 0.15, force) * VEHICLE.wheelRadius) * dir
+  }
+
   private steeredForward(angle: number, out: Vector3) {
     return out.copy(this.fwd).multiplyScalar(Math.cos(angle)).addScaledVector(this.left, Math.sin(angle))
+  }
+
+  /**
+   * Static friction of a braked truck. Once it has come to rest, the tyres hold
+   * it at that spot and heading: gravity along the chassis plane is cancelled
+   * exactly and any drift is pulled back, while the springs stay free to move
+   * (they only push along the chassis up axis). Lets go as soon as the driver
+   * drives off, the winch pulls, something shoves the truck, or the slope is
+   * steeper than the tyres can hold.
+   */
+  private updatePark(body: RAPIER.RigidBody, dt: number, mass: number) {
+    const footbrake = this.brake > 0.8 || this.drivetrain.inPark
+    const want = (footbrake || this.handbrake) && (this.throttle < 0.08 || this.drivetrain.gear === 0) && winch.tension < 1
+    let down = 0
+    let hold = 0
+    for (const w of this.wheels) {
+      if (!w.grounded) continue
+      down++
+      if (footbrake || !w.cfg.front) hold += w.surfaceMu * VEHICLE.tire.grip * w.force
+    }
+    const pull = mass * -this.gravity.y * Math.hypot(this.fwd.y, this.left.y)
+    const spin = body.angvel()
+    if (!want || down < 3 || pull > hold * 0.95) {
+      this.parked = false
+      this.parkTime = 0
+      return
+    }
+    const c = body.worldCom()
+    this.com.set(c.x, c.y, c.z)
+    if (!this.parked) {
+      const still = this.vel.length() < 0.25 && Math.hypot(spin.x, spin.y, spin.z) < 0.3
+      this.parkTime = still ? this.parkTime + dt : 0
+      if (this.parkTime < 0.2) return
+      this.parked = true
+      this.parkAt.copy(this.com)
+      this.parkFwd.copy(this.fwd)
+    }
+    this.impulse.subVectors(this.com, this.parkAt)
+    const dF = this.impulse.dot(this.fwd)
+    const dL = this.impulse.dot(this.left)
+    const yaw = this.impulse.crossVectors(this.parkFwd, this.fwd).dot(this.up)
+    if (Math.abs(dF) > 0.2 || Math.abs(dL) > 0.2 || Math.abs(yaw) > 0.15) {
+      this.parked = false // shoved away
+      this.parkTime = 0
+      return
+    }
+    const k = 3
+    const vF = -dF * k - this.gravity.dot(this.fwd) * dt
+    const vL = -dL * k - this.gravity.dot(this.left) * dt
+    const vU = this.vel.dot(this.up)
+    this.vel.copy(this.fwd).multiplyScalar(vF).addScaledVector(this.left, vL).addScaledVector(this.up, vU)
+    body.setLinvel({ x: this.vel.x, y: this.vel.y, z: this.vel.z }, true)
+    const turn = -yaw * k - (spin.x * this.up.x + spin.y * this.up.y + spin.z * this.up.z)
+    body.setAngvel({ x: spin.x + this.up.x * turn, y: spin.y + this.up.y * turn, z: spin.z + this.up.z * turn }, true)
   }
 
   private updateDriver(dt: number, playing: boolean, speed: number) {
@@ -297,7 +395,7 @@ export class VehicleController {
     let wantThrottle = 0
     let wantBrake = 0
     const dtn = this.drivetrain
-    dtn.manual = useGameStore.getState().transmission === 'manual'
+    dtn.setManual(useGameStore.getState().transmission === 'manual')
     if (dtn.manual) {
       // manual gearbox: W is the throttle in any gear (R drives backwards), S is the brake
       wantThrottle = fwdAmt
@@ -330,7 +428,7 @@ export class VehicleController {
         // low speeds need a firmer hand: a rock step can stop the truck dead
         // (gentler in LOW, where the gearing multiplies every bit of throttle)
         cruising = !fwdKey
-        const kp = (0.16 + 0.3 / (1 + game.cruiseSpeed / 10)) / (game.lowRange ? 2.2 : 1)
+        const kp = (0.22 + 0.4 / (1 + game.cruiseSpeed / 10)) / (game.lowRange ? 2.2 : 1)
         const raw = err * kp + this.cruiseI
         if (raw < 1 || err < 0) this.cruiseI = clamp(this.cruiseI + err * dt * 0.16, 0, 0.9)
         wantThrottle = Math.max(wantThrottle, clamp(raw, 0, 1))
@@ -347,7 +445,7 @@ export class VehicleController {
     // reeling the winch in releases the hold, otherwise the brakes would fight the cable
     const reeling = winch.attached && playing && (driveInput.winchIn || touchInput.winchIn)
     if (reeling) this.holding = false
-    if (this.holding) wantBrake = Math.max(wantBrake, 1)
+    if (this.holding || dtn.inPark) wantBrake = Math.max(wantBrake, 1)
     // anti-rollback (automatic only): no throttle and moving against the selected gear direction
     const gearDir = dtn.gear === -1 ? -1 : 1
     if (!dtn.manual && dtn.gear !== 0 && wantThrottle < 0.05 && !reeling && speed * gearDir < -BR.holdSpeed) wantBrake = Math.max(wantBrake, 1)
@@ -361,7 +459,19 @@ export class VehicleController {
     if (wantThrottle > 0.05 && this.throttle < P.bite) this.throttle = Math.min(P.bite, wantThrottle)
     this.throttle = approach(this.throttle, wantThrottle, dt * (wantThrottle > this.throttle ? (cruising ? 3 : P.rise) : P.fall))
     this.brake += (wantBrake - this.brake) * Math.min(1, dt * 12)
-    this.handbrake = playing && (driveInput.handbrake || touchInput.handbrake)
+    this.handbrake = game.handbrake
+
+    // the classic mistakes get a reminder instead of silence
+    this.hbDrag = playing && this.handbrake && dtn.gear !== 0 && fwdAmt > 0.3 ? this.hbDrag + dt : 0
+    if (this.hbDrag > 1.2) {
+      this.hbDrag = -6
+      game.showToast('The handbrake is on', 'warn')
+    }
+    this.gearHint = playing && dtn.gear === 0 && fwdAmt > 0.3 && Math.abs(speed) < 1 ? this.gearHint + dt : 0
+    if (this.gearHint > 1.2) {
+      this.gearHint = -6
+      game.showToast(dtn.inPark ? 'In P – select D to drive' : 'In neutral – select a gear', 'warn')
+    }
   }
 
   private updateSteering(dt: number, speed: number) {
@@ -550,7 +660,16 @@ export class VehicleController {
   // ---- recovery --------------------------------------------------------------
 
   private place(body: RAPIER.RigidBody, x: number, y: number, z: number, yaw: number) {
-    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw)
+    // lean with the slope, so all four wheels land together
+    const t = getWorld().terrain
+    const fx = Math.sin(yaw)
+    const fz = Math.cos(yaw)
+    const a = VEHICLE.wheelBase / 2
+    const b = VEHICLE.trackWidth / 2
+    const pitch = clamp((sampleHeight(t, x + fx * a, z + fz * a) - sampleHeight(t, x - fx * a, z - fz * a)) / (2 * a), -0.55, 0.55)
+    const roll = clamp((sampleHeight(t, x + fz * b, z - fx * b) - sampleHeight(t, x - fz * b, z + fx * b)) / (2 * b), -0.45, 0.45)
+    const n = new Vector3(-fx * pitch - fz * roll, 1, -fz * pitch + fx * roll).normalize()
+    const q = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), n).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw))
     body.setTranslation({ x, y, z }, true)
     body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true)
     body.setLinvel({ x: 0, y: 0, z: 0 }, true)
@@ -562,9 +681,12 @@ export class VehicleController {
     this.groupSpin = 0
     this.hasPrevVel = false
     this.holding = true
+    this.parked = false
+    this.parkTime = 0
     winch.attached = false
     winch.tension = 0
     this.flippedTime = 0
+    this.slope = this.stuckTime = this.push = 0
     this.pos.set(x, y, z)
     this.quat.copy(q)
   }

@@ -1,8 +1,8 @@
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, CanvasTexture, Color, Object3D, Sprite, SpriteMaterial, Vector3, type Group, type PointLight, type SpotLight } from 'three'
 import { buildTruck } from './truckGeometry'
-import { materialFor, paintMaterial, truckMaterials } from './materials'
+import { applyLook, materialFor, paintMaterial, truckMaterials } from './materials'
 import type { TruckSpec } from './trucks'
 import { lighting, telemetry } from '../game/runtime'
 
@@ -44,6 +44,7 @@ const smoothTo = (a: number, b: number, dt: number, k = 18) => a + (b - a) * (1 
  */
 export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec; headlightCount: 1 | 2; rimLight: boolean }) {
   const visual = useMemo(() => buildTruck(spec), [spec])
+  useLayoutEffect(() => applyLook(spec.look), [spec])
   const root = useRef<Group>(null)
   const beams = useRef<(SpotLight | null)[]>([])
   const tailLight = useRef<SpotLight>(null)
@@ -73,10 +74,10 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
       tails: visual.tails.map((p) => makeGlow(p, '#ff1206')),
       stop: makeGlow([visual.stopLamp[0], visual.stopLamp[1], visual.stopLamp[2] - 0.08], '#ff1206'),
       reverses: visual.reverses.map((p) => makeGlow(p, '#fff4e0')),
-      heads: visual.headlights.map((p) => makeGlow([p[0], p[1], p[2] + 0.08], '#fff0cc')),
+      heads: visual.headlights.map((p) => makeGlow([p[0], p[1], p[2] + 0.08], spec.look.light)),
       bar: visual.lightBar ? makeGlow(visual.lightBar, '#eef4ff') : null,
     }),
-    [visual],
+    [visual, spec.look.light],
   )
 
   useFrame(({ camera }, rawDt) => {
@@ -156,7 +157,7 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
               beams.current[i] = l
             }}
             target={targets[i] ?? targets[0]}
-            color="#fff1d6"
+            color={spec.look.light}
             intensity={0}
             angle={0.62}
             penumbra={0.7}

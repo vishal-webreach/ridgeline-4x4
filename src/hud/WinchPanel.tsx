@@ -4,8 +4,8 @@ import { useGameStore } from '../game/store'
 import { Icon } from '../ui/common'
 
 /**
- * Winch control. Choose the front or rear winch, pick an anchor (tap its
- * marker in the world or step through the list), hook up, then reel.
+ * Winch control. Choose the front or rear winch and tap a marker: one tap
+ * hooks up. (Or step through the list with the arrows and press HOOK.) Then reel.
  */
 export function WinchPanel({ touch }: { touch: boolean }) {
   const st = useGameStore.getState
@@ -57,8 +57,8 @@ export function WinchPanel({ touch }: { touch: boolean }) {
       <button className="wbtn sq" aria-label="Previous anchor" onClick={() => st().cycleWinch(-1)}><Icon name="left" /></button>
       <div className="winch-info">
         <small>{winch.targets.length ? `${winch.targets.length} in reach` : 'NOTHING IN REACH'}</small>
-        <b>{sel ? (sel.kind === 'tree' ? 'Tree' : 'Boulder') : 'Pick an anchor'}</b>
-        <span>{sel ? `${sel.dist.toFixed(0)} m` : touch ? 'tap a marker' : 'click a marker'}</span>
+        <b>{sel ? (sel.kind === 'tree' ? 'Tree' : 'Boulder') : touch ? 'Tap a marker' : 'Click a marker'}</b>
+        <span>{sel ? `${sel.dist.toFixed(0)} m` : 'one tap hooks up'}</span>
       </div>
       <button className="wbtn sq" aria-label="Next anchor" onClick={() => st().cycleWinch(1)}><Icon name="right" /></button>
       <button className="wbtn go" disabled={!sel} onClick={() => st().hookWinch()}><Icon name="hook" /> HOOK{!touch && <kbd>Enter</kbd>}</button>

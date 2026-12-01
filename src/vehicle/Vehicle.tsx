@@ -7,7 +7,7 @@ import { TruckModel } from './TruckModel'
 import { RunningGear } from './RunningGear'
 import { BlobShadow } from './BlobShadow'
 import { vehicleRefs } from './vehicleRefs'
-import { applyTruck, bodyDims, getTruck } from './trucks'
+import { applyTruck, bodyDims, useTruckSpec } from './trucks'
 import { getWorld } from '../environment/worldState'
 import { PHYSICS_DT } from '../physics/constants'
 import { useGameStore } from '../game/store'
@@ -20,7 +20,7 @@ import type { QualityProfile } from '../game/quality'
  */
 export function Vehicle({ profile }: { profile: QualityProfile }) {
   const truckId = useGameStore((s) => s.truckId)
-  const spec = getTruck(truckId)
+  const spec = useTruckSpec(truckId)
   applyTruck(spec) // must run before the controller / running gear read VEHICLE
   const { rapier } = useRapier()
   const controller = useMemo(() => new VehicleController(rapier), [rapier, spec]) // eslint-disable-line react-hooks/exhaustive-deps

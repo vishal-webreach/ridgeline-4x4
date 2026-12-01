@@ -3,7 +3,7 @@ import { ENGINE_BANDS, SR, engineLoopInfo, renderEngine, type EngineKind } from 
 import { audioEvents, lighting, telemetry, touchInput, weather, winch } from '../game/runtime'
 import { driveInput } from '../game/input'
 import { VEHICLE } from '../vehicle/vehicleConfig'
-import { useAudioSettings } from './audioSettings'
+import { SOUND_KEYS, useAudioSettings, type SoundKey } from './audioSettings'
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const smooth = (a: number, b: number, v: number) => {
@@ -111,6 +111,8 @@ class EngineAudio {
   private crashCool = 0
   private scrapeCool = 0
   private limiterPhase = 0
+  /** 1 = this kind of sound is on, 0 = switched off in the settings */
+  private mix = Object.fromEntries(SOUND_KEYS.map((k) => [k, 1])) as Record<SoundKey, number>
 
   /** Creates the audio graph; must first be called inside a tap / click / key press. */
   private ensure(): AudioContext | null {
@@ -315,6 +317,7 @@ class EngineAudio {
     const ctx = this.ctx
     if (!ctx) return
     const v = useAudioSettings.getState()
+    this.readSwitches()
     const t = ctx.currentTime
     this.master.gain.setTargetAtTime(this.muted ? 0 : v.master * 1.25, t, 0.04)
     this.engineBus.gain.setTargetAtTime(v.engine, t, 0.04)
@@ -322,18 +325,23 @@ class EngineAudio {
     if (!this.active) this.world.gain.setTargetAtTime(0, t, 0.08)
   }
 
+  private readSwitches() {
+    const { on } = useAudioSettings.getState()
+    for (const k of SOUND_KEYS) this.mix[k] = on[k] ? 1 : 0
+  }
+
   click() {
     if (!this.ensure()) return
     if (!buffers.has('click')) toBuffer('click', S.uiClick())
-    this.shot('click', 0.5, 0.95 + Math.random() * 0.1)
+    this.shot('click', 0.5 * this.mix.ui, 0.95 + Math.random() * 0.1)
   }
 
   checkpoint(final: boolean) {
-    this.shot(final ? 'finish' : 'chime', 0.7, 1, 0, 0, 0.1)
+    this.shot(final ? 'finish' : 'chime', 0.7 * this.mix.ui, 1, 0, 0, 0.1)
   }
 
   thunder(delay: number) {
-    this.shot(Math.random() < 0.5 ? 'thunder0' : 'thunder1', 1, 0.85 + Math.random() * 0.25, Math.random() - 0.5, delay, 0.2)
+    this.shot(Math.random() < 0.5 ? 'thunder0' : 'thunder1', this.mix.weather, 0.85 + Math.random() * 0.25, Math.random() - 0.5, delay, 0.2)
   }
 
   /** Once per rendered frame. */
@@ -351,7 +359,7 @@ class EngineAudio {
       this.started = true
       this.lastGear = T.gear
       this.lastLow = lowRange
-      this.shot('starter', 0.6)
+      this.shot('starter', 0.6 * this.mix.engine)
     }
 
     // ---- engine ----
@@ -365,7 +373,8 @@ class EngineAudio {
     const on = Math.sqrt(clamp01(this.load * 1.1))
     const off = Math.sqrt(1 - clamp01(this.load * 1.1) * 0.9)
     const hi = smooth(900, 4300, rpm)
-    const vol = alive ? (0.36 + 0.3 * this.load + 0.22 * hi) * cut : 0
+    const mix = this.mix
+    const vol = alive ? (0.36 + 0.3 * this.load + 0.22 * hi) * cut * mix.engine : 0
     for (const v of this.engine) {
       const b = ENGINE_BANDS
       const c = Math.log(b[v.band])
@@ -385,15 +394,15 @@ class EngineAudio {
     this.boost += (want - this.boost) * Math.min(1, dt * (want > this.boost ? 2 : 5))
     if (was > 0.5 && T.engineLoad < 0.1 && turbo > 0.5 && was - this.boost > 0.005 && this.boost > 0.2 && !this.blown) {
       this.blown = true
-      this.shot('blow', 0.5 * was * turbo, 0.95 + Math.random() * 0.1)
+      this.shot('blow', 0.5 * was * turbo * mix.gearbox, 0.95 + Math.random() * 0.1)
     }
     if (T.engineLoad > 0.4) this.blown = false
     this.turbo.frequency.setTargetAtTime(2100 + this.boost * 3800 + rpm * 0.25, now, 0.06)
-    this.turboGain.gain.setTargetAtTime(this.boost * this.boost * 0.02 * turbo, now, 0.08)
+    this.turboGain.gain.setTargetAtTime(this.boost * this.boost * 0.02 * turbo * mix.gearbox, now, 0.08)
 
     // gearbox & transfer case
-    if (T.gear !== this.lastGear || (T.shifting && !this.lastShifting)) this.shot('clunk0', 0.28, 0.9 + Math.random() * 0.2)
-    if (lowRange !== this.lastLow) this.shot('clunk1', 0.6, 0.8)
+    if (T.gear !== this.lastGear || (T.shifting && !this.lastShifting)) this.shot('clunk0', 0.28 * mix.gearbox, 0.9 + Math.random() * 0.2)
+    if (lowRange !== this.lastLow) this.shot('clunk1', 0.6 * mix.gearbox, 0.8)
     this.lastGear = T.gear
     this.lastShifting = T.shifting
     this.lastLow = lowRange
@@ -406,15 +415,16 @@ class EngineAudio {
     const spin = clamp01(T.wheelspin / 5)
     const k = T.surface
     const rate = 0.7 + Math.min(0.75, roll / 24)
-    const inMix = interior ? 0.6 : 1
+    const ty = mix.tyres
+    const inMix = (interior ? 0.6 : 1) * ty
     this.set(this.loops.get('gravel'), k.dirt * (sp * 0.75 + spin * 0.5 * grounded) * inMix, rate)
     this.set(this.loops.get('rock'), (k.rock + k.wood * 0.5) * (Math.min(1, sp * 1.3) * 0.65 + spin * 0.5 * grounded) * inMix, rate * 0.92)
-    this.set(this.loops.get('mud'), k.mud * (Math.min(1, sp * 1.4) * 0.9 + spin * 0.6 * grounded), rate)
+    this.set(this.loops.get('mud'), k.mud * (Math.min(1, sp * 1.4) * 0.9 + spin * 0.6 * grounded) * ty, rate)
     this.set(this.loops.get('grass'), k.grass * sp * 0.5 * inMix, rate)
-    this.set(this.loops.get('rumble'), (sp * 0.7 + spin * 0.2) * grounded, 0.8 + roll / 40)
-    this.set(this.loops.get('skid'), clamp01(T.slip * smooth(0.3, 4, roll) * 0.6 + spin * 0.4) * grounded * (1 - k.mud) * 0.8, 0.85 + spin * 0.35)
-    this.set(this.loops.get('squeal'), T.brake > 0.5 && v > 0.8 && v < 7 ? T.brake * smooth(7, 2, v) * smooth(0.8, 1.6, v) * 0.07 * (0.4 + weather.wetness) : 0, 0.92 + v * 0.01, 0.12)
-    this.set(this.loops.get('wind'), 0.06 + 0.5 * clamp01(v / 32) ** 2 + weather.overcast * 0.1 + (weather.type === 'storm' ? 0.2 : 0), 0.9 + v / 60, 0.2)
+    this.set(this.loops.get('rumble'), (sp * 0.7 + spin * 0.2) * grounded * ty, 0.8 + roll / 40)
+    this.set(this.loops.get('skid'), clamp01(T.slip * smooth(0.3, 4, roll) * 0.6 + spin * 0.4) * grounded * (1 - k.mud) * 0.8 * ty, 0.85 + spin * 0.35)
+    this.set(this.loops.get('squeal'), T.brake > 0.5 && v > 0.8 && v < 7 ? T.brake * smooth(7, 2, v) * smooth(0.8, 1.6, v) * 0.07 * (0.4 + weather.wetness) * ty : 0, 0.92 + v * 0.01, 0.12)
+    this.set(this.loops.get('wind'), (0.06 + 0.5 * clamp01(v / 32) ** 2 + weather.overcast * 0.1 + (weather.type === 'storm' ? 0.2 : 0)) * mix.nature, 0.9 + v / 60, 0.2)
 
     // ---- knocks ----
     this.bumpCool -= dt
@@ -422,16 +432,16 @@ class EngineAudio {
     this.scrapeCool -= dt
     if (audioEvents.crash > 0.9 && this.crashCool <= 0) {
       const e = clamp01((audioEvents.crash - 0.9) / 4)
-      this.shot(Math.random() < 0.5 ? 'crash0' : 'crash1', 0.25 + 0.75 * e, 0.85 + Math.random() * 0.3, 0, 0, 0.25)
+      this.shot(Math.random() < 0.5 ? 'crash0' : 'crash1', (0.25 + 0.75 * e) * mix.damage, 0.85 + Math.random() * 0.3, 0, 0, 0.25)
       this.crashCool = 0.22
       this.bumpCool = 0.1
     } else if (audioEvents.bump > 1.1 && this.bumpCool <= 0) {
       const e = clamp01((audioEvents.bump - 1.1) / 3)
-      this.shot(`thump${Math.floor(Math.random() * 3)}`, 0.18 + 0.75 * e, 0.85 + Math.random() * 0.35, audioEvents.bumpSide * 0.35)
+      this.shot(`thump${Math.floor(Math.random() * 3)}`, (0.18 + 0.75 * e) * mix.suspension, 0.85 + Math.random() * 0.35, audioEvents.bumpSide * 0.35)
       this.bumpCool = 0.09
     }
     if (audioEvents.scrape > 0.3 && this.scrapeCool <= 0) {
-      this.shot('scrape', Math.min(0.8, 0.2 + audioEvents.scrape * 0.2), 0.8 + Math.random() * 0.4)
+      this.shot('scrape', Math.min(0.8, 0.2 + audioEvents.scrape * 0.2) * mix.damage, 0.8 + Math.random() * 0.4)
       this.scrapeCool = 0.28
     }
     audioEvents.bump = audioEvents.crash = audioEvents.scrape = 0
@@ -440,26 +450,26 @@ class EngineAudio {
     const reelIn = winch.attached && (driveInput.winchIn || touchInput.winchIn) && winch.length > 1.6
     const reelOut = winch.attached && !reelIn && (driveInput.winchOut || touchInput.winchOut)
     const strain = clamp01(winch.tension / VEHICLE.winch.maxForce)
-    this.set(this.loops.get('winch'), reelIn ? 0.5 + 0.3 * strain : reelOut ? 0.35 : 0, reelIn ? 1.05 - 0.4 * strain : 1.2, 0.05)
-    if (winch.attached !== this.lastAttached) this.shot('clunk1', 0.5, 1.35)
+    this.set(this.loops.get('winch'), (reelIn ? 0.5 + 0.3 * strain : reelOut ? 0.35 : 0) * mix.winch, reelIn ? 1.05 - 0.4 * strain : 1.2, 0.05)
+    if (winch.attached !== this.lastAttached) this.shot('clunk1', 0.5 * mix.winch, 1.35)
     this.lastAttached = winch.attached
     const P = VEHICLE.tirePressure
     const airOut = (driveInput.deflate || touchInput.deflate) && T.tirePressure > P.min + 0.05
     const airIn = (driveInput.inflate || touchInput.inflate) && T.tirePressure < P.max - 0.05
-    this.set(this.loops.get('hiss'), airOut ? 0.5 : airIn ? 0.08 : 0, 1, 0.05)
-    this.set(this.loops.get('compressor'), airIn ? 0.6 : 0, 1, 0.05)
-    this.set(this.loops.get('horn'), driveInput.horn || touchInput.horn ? 0.65 : 0, this.kind === 'i4' ? 1.12 : this.kind === 'i6d' ? 0.86 : 1, 0.015)
+    this.set(this.loops.get('hiss'), (airOut ? 0.5 : airIn ? 0.08 : 0) * mix.winch, 1, 0.05)
+    this.set(this.loops.get('compressor'), airIn ? 0.6 * mix.winch : 0, 1, 0.05)
+    this.set(this.loops.get('horn'), driveInput.horn || touchInput.horn ? 0.65 * mix.horn : 0, this.kind === 'i4' ? 1.12 : this.kind === 'i6d' ? 0.86 : 1, 0.015)
 
     // ---- weather & wildlife ----
-    this.set(this.loops.get('rain'), weather.rain * (interior ? 0.5 : 0.75), 1, 0.3)
-    this.set(this.loops.get('roof'), weather.rain * (interior ? 0.9 : 0.4), 1, 0.3)
+    this.set(this.loops.get('rain'), weather.rain * (interior ? 0.5 : 0.75) * mix.weather, 1, 0.3)
+    this.set(this.loops.get('roof'), weather.rain * (interior ? 0.9 : 0.4) * mix.weather, 1, 0.3)
     const calm = (1 - weather.rain) * (1 - smooth(4, 16, v) * 0.7)
-    this.set(this.loops.get('crickets'), smooth(0.35, 0.05, lighting.daylight) * calm * 0.5, 1, 0.5)
+    this.set(this.loops.get('crickets'), smooth(0.35, 0.05, lighting.daylight) * calm * 0.5 * mix.nature, 1, 0.5)
     this.nextBird -= dt
     if (this.nextBird <= 0) {
       this.nextBird = 1.5 + Math.random() * 6
       const a = smooth(0.25, 0.6, lighting.daylight) * calm
-      this.shot(`bird${Math.floor(Math.random() * 5)}`, a * (0.12 + Math.random() * 0.25), 0.85 + Math.random() * 0.35, Math.random() * 1.6 - 0.8, 0, 0.15)
+      this.shot(`bird${Math.floor(Math.random() * 5)}`, a * (0.12 + Math.random() * 0.25) * mix.nature, 0.85 + Math.random() * 0.35, Math.random() * 1.6 - 0.8, 0, 0.15)
     }
   }
 

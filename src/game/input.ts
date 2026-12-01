@@ -8,7 +8,6 @@ export const driveInput = {
   back: false,
   left: false,
   right: false,
-  handbrake: false,
   deflate: false,
   inflate: false,
   winchIn: false,
@@ -27,7 +26,6 @@ const DRIVE_KEYS: Record<string, DriveKey> = {
   ArrowLeft: 'left',
   KeyD: 'right',
   ArrowRight: 'right',
-  Space: 'handbrake',
   KeyQ: 'deflate',
   KeyE: 'inflate',
   KeyV: 'winchIn',
@@ -79,6 +77,15 @@ export function useKeyboardControls() {
         case 'KeyX': st.shiftUp(); break
         case 'KeyZ': st.shiftDown(); break
         case 'KeyK': st.toggleCruise(); break
+        case 'Space': st.toggleHandbrake(); break
+        case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': {
+          const n = Number(e.code.slice(5))
+          if (st.transmission === 'manual') st.setGear(n)
+          else if (n <= 3) st.setSelector(n === 1 ? '1' : n === 2 ? '2' : 'D')
+          break
+        }
+        case 'Digit0': if (st.transmission === 'manual') st.setGear(0); else st.setSelector('N'); break
+        case 'Backquote': if (st.transmission === 'manual') st.setGear(-1); else st.setSelector('R'); break
         default: return
       }
       e.preventDefault()

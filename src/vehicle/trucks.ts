@@ -1,4 +1,5 @@
-import { VEHICLE, BASE_TORQUE_CURVE } from './vehicleConfig'
+import { VEHICLE, BASE_FINAL_DRIVE, BASE_TORQUE_CURVE, type TyreKind } from './vehicleConfig'
+import { ENGINES, GEARING, TYRES, useCustom, type TruckCustom } from './customization'
 
 import type { EngineKind } from '../audio/synth'
 import { useSuspension } from './suspensionSettings'
@@ -28,12 +29,27 @@ export interface TruckSpec {
   springStiffness: number
   restLength: number
   antiRoll: { front: number; rear: number }
-  accessories: { roofRack: boolean; bullBar: boolean; snorkel: boolean; rollBar: boolean; spare: 'bed' | 'rear' }
+  accessories: { roofRack: boolean; bullBar: boolean; snorkel: boolean; rollBar: boolean; spare: 'bed' | 'rear' | 'none' }
   /** 0..1 bars for the selection screen */
   stats: { power: number; weight: number; articulation: number; agility: number }
+  // --- customisable, factory values below ---
+  look: TruckLook
+  tyre: TyreKind
+  /** final-drive multiplier */
+  gearing: number
 }
 
-export const TRUCKS: TruckSpec[] = [
+/** Colours that are not part of the body geometry. */
+export interface TruckLook {
+  rim: string
+  accent: string
+  spring: string
+  light: string
+  tint: number
+}
+const STOCK_LOOK: TruckLook = { rim: '#2b2d30', accent: '#b08a4a', spring: '#b3261e', light: '#fff1d6', tint: 1 }
+
+const BASE: Omit<TruckSpec, 'look' | 'tyre' | 'gearing'>[] = [
   {
     id: 'ridgeback',
     name: 'Ridgeback',
@@ -111,7 +127,59 @@ export const TRUCKS: TruckSpec[] = [
   },
 ]
 
-export const getTruck = (id: TruckId) => TRUCKS.find((t) => t.id === id) ?? TRUCKS[0]
+/** The trucks as they leave the factory. */
+export const TRUCKS: TruckSpec[] = BASE.map((b) => ({ ...b, look: STOCK_LOOK, tyre: 'all', gearing: 1 }))
+
+const stockTruck = (id: TruckId) => TRUCKS.find((t) => t.id === id) ?? TRUCKS[0]
+
+/** Current value of every option on a truck. */
+export function customOf(id: TruckId): TruckCustom {
+  const t = stockTruck(id)
+  return {
+    paint: t.paint, trim: t.trim, ...t.look, tyre: t.tyre, tyreSize: 0, stance: 0, engine: 0, gearing: 'stock',
+    roofRack: t.accessories.roofRack, bullBar: t.accessories.bullBar, snorkel: t.accessories.snorkel,
+    rollBar: t.accessories.rollBar, spare: t.accessories.spare !== 'none',
+    ...useCustom.getState().trucks[t.id],
+  }
+}
+
+const specCache = new Map<TruckId, { key: Partial<TruckCustom>; spec: TruckSpec }>()
+
+/** A truck with the player's options fitted. Same object until an option changes. */
+export function getTruck(id: TruckId): TruckSpec {
+  const t = stockTruck(id)
+  const key = useCustom.getState().trucks[t.id]
+  if (!key) return t
+  const hit = specCache.get(t.id)
+  if (hit?.key === key) return hit.spec
+  const c = customOf(t.id)
+  const engine = ENGINES[c.engine] ?? ENGINES[0]
+  const spec: TruckSpec = {
+    ...t,
+    paint: c.paint,
+    trim: c.trim,
+    wheelRadius: t.wheelRadius + c.tyreSize / 100,
+    wheelWidth: t.wheelWidth + Math.max(0, c.tyreSize) / 250,
+    track: t.track + c.stance / 100,
+    torqueScale: t.torqueScale * engine.torque,
+    tyre: c.tyre,
+    gearing: GEARING[c.gearing]?.ratio ?? 1,
+    accessories: {
+      roofRack: c.roofRack, bullBar: c.bullBar, snorkel: c.snorkel, rollBar: c.rollBar,
+      spare: !c.spare ? 'none' : t.accessories.spare,
+    },
+    look: { rim: c.rim, accent: c.accent, spring: c.spring, light: c.light, tint: c.tint },
+    stats: { ...t.stats, power: Math.min(1, t.stats.power * engine.torque), agility: Math.min(1, t.stats.agility * (c.gearing === 'crawl' ? 1.08 : 1)) },
+  }
+  specCache.set(t.id, { key, spec })
+  return spec
+}
+
+/** getTruck for components: re-renders when an option changes. */
+export function useTruckSpec(id: TruckId): TruckSpec {
+  useCustom((s) => s.trucks[id])
+  return getTruck(id)
+}
 
 /** Derived body dimensions shared by the model and the colliders. */
 export function bodyDims(t: TruckSpec) {
@@ -160,9 +228,13 @@ export function applyTruck(t: TruckSpec) {
   ]
   V.wheelBase = t.frontAxle - t.rearAxle
   V.trackWidth = t.track
+  V.tire.tread = t.tyre
+  V.tire.bonus = [...TYRES[t.tyre].bonus]
+  V.transmission.finalDrive = BASE_FINAL_DRIVE * t.gearing
   V.winch.point = { x: 0, y: 0.32, z: bodyDims(t).front + 0.3 }
   V.winch.rear = { x: 0, y: 0.32, z: bodyDims(t).rear - 0.3 }
   activeTruck = t
   applySuspension(t)
+  V.launch.scale = Math.sqrt(t.torqueScale)
   V.engine.torqueCurve = BASE_TORQUE_CURVE.map(([rpm, nm]) => [rpm, nm * t.torqueScale] as [number, number])
 }

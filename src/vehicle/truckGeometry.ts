@@ -4,6 +4,7 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { bodyDims, type TruckSpec } from './trucks'
+import type { TyreKind } from './vehicleConfig'
 
 /**
  * Procedural, parametric truck bodies (pickup / wagon, any wheelbase).
@@ -119,7 +120,8 @@ export interface TruckVisual {
 const cache = new Map<string, TruckVisual>()
 
 export function buildTruck(spec: TruckSpec): TruckVisual {
-  const hit = cache.get(spec.id)
+  const key = `${spec.id}:${spec.wheelRadius}:${spec.track}:${spec.tyre}:${JSON.stringify(spec.accessories)}`
+  const hit = cache.get(key)
   if (hit) return hit
   const b = new PartBuilder()
   const d = bodyDims(spec)
@@ -218,7 +220,9 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
 
   // ---- rear end ---------------------------------------------------------------------
   b.box('steel', [W + 0.08, 0.22, 0.24], [0, 0.24, rear - 0.12])
-  b.tube('chrome', [-0.6, 0.06, rear + 0.12], [-0.6, 0.06, rear - 0.24], 0.04)
+  // silencer and tail pipe
+  b.tube('steel', [-0.6, 0.06, rear + 0.75], [-0.6, 0.06, rear + 0.25], 0.085, 10)
+  b.tube('chrome', [-0.6, 0.06, rear + 0.25], [-0.6, 0.06, rear - 0.24], 0.045)
   // big wrap-around lamp clusters: amber over red over white
   const tails: V3[] = []
   const reverses: V3[] = []
@@ -269,17 +273,21 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
   }
 
   // ---- spare wheel -----------------------------------------------------------------------
-  const wheel = createWheelGeometries(spec.wheelRadius, spec.wheelWidth)
+  const wheel = createWheelGeometries(spec.wheelRadius, spec.wheelWidth, spec.tyre)
   const spare = new Matrix4()
-  if (spec.accessories.spare === 'bed' && pickup) {
+  if (spec.accessories.spare === 'none') {
+    // no spare fitted
+  } else if (spec.accessories.spare === 'bed' && pickup) {
     spare.compose(new Vector3(0, 0.86, (d.cabBack + rear) / 2 - 0.1), new Quaternion().setFromEuler(new Euler(0, 0, Math.PI / 2)), new Vector3(0.92, 0.92, 0.92))
   } else {
     spare.compose(new Vector3(0, 0.66, rear - 0.2), new Quaternion().setFromEuler(new Euler(0, Math.PI / 2, 0)), new Vector3(0.95, 0.95, 0.95))
     b.box('steel', [0.5, 0.08, 0.1], [0, 0.66, rear - 0.05])
   }
-  b.add('tire', wheel.tire, spare)
-  b.add('rim', wheel.rim, spare)
-  b.add('rimAccent', wheel.accent, spare)
+  if (spec.accessories.spare !== 'none') {
+    b.add('tire', wheel.tire, spare)
+    b.add('rim', wheel.rim, spare)
+    b.add('rimAccent', wheel.accent, spare)
+  }
 
   // ---- chassis -----------------------------------------------------------------------------
   const frameLen = d.length - 0.35
@@ -402,7 +410,7 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
 
   const lightBar: V3 | null = spec.accessories.roofRack ? [0, 1.8, zW - 0.56] : null
   const visual: TruckVisual = { parts: b.build(), headlights, tails, reverses, stopLamp, lightBar, rear }
-  cache.set(spec.id, visual)
+  cache.set(key, visual)
   return visual
 }
 
@@ -413,8 +421,8 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
 const wheelCache = new Map<string, { tire: BufferGeometry; rim: BufferGeometry; accent: BufferGeometry }>()
 
 /** Tyre (lathe carcass + tread lugs), rim and beadlock ring. Wheel axis = X, outer face = +X. */
-export function createWheelGeometries(R: number, width: number) {
-  const key = `${R}:${width}`
+export function createWheelGeometries(R: number, width: number, tread: TyreKind = 'all') {
+  const key = `${R}:${width}:${tread}`
   const hit = wheelCache.get(key)
   if (hit) return hit
   const W = width / 2
@@ -426,10 +434,13 @@ export function createWheelGeometries(R: number, width: number) {
   const carcass = new LatheGeometry(profile, 32)
   carcass.rotateZ(-Math.PI / 2)
   const tireParts: BufferGeometry[] = [carcass]
-  const count = 24
+  // mud tyres: few tall lugs; rock tyres: wide, low blocks
+  const count = tread === 'mud' ? 18 : tread === 'rock' ? 22 : 24
+  const lugH = tread === 'mud' ? 0.05 : 0.03
+  const lugL = tread === 'mud' ? 0.085 : tread === 'rock' ? 0.115 : 0.09
   for (let i = 0; i < count; i++) {
     for (const side of [-1, 1]) {
-      const lug = new BoxGeometry(0.13 * k, 0.03, 0.09 * k)
+      const lug = new BoxGeometry(0.13 * k, lugH, lugL * k)
       lug.translate(side * W * 0.45, R + 0.008, 0)
       lug.rotateX(((i + (side > 0 ? 0.5 : 0)) / count) * Math.PI * 2)
       tireParts.push(lug)

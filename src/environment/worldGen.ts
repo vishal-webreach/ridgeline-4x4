@@ -52,6 +52,10 @@ const PEAKS = [
   { id: 'cedar', label: 'Cedar Ridge', color: '#4fae6c' },
   { id: 'widow', label: "Widow's Peak", color: '#d8462f' },
   { id: 'baldy', label: 'Old Baldy', color: '#d9b23a' },
+  { id: 'wolf', label: 'Wolf Pass', color: '#7c8894' },
+  { id: 'falcon', label: 'Falcon Pass', color: '#4aa7b8' },
+  { id: 'granite', label: 'Granite Wall', color: '#b7b2a8' },
+  { id: 'copper', label: 'Copper Wall', color: '#c9713a' },
 ]
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))

@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { TIME_FLOWS, useGameStore } from '../game/store'
 import {
-  LEVELS, ROAM_STARTS, STAGES, formatTime, goalLabel, isUnlocked, stageLengthKm, stageOutline, type Difficulty, type StageDef,
+  CHAPTERS, LEVELS, ROAM_STARTS, STAGES, formatTime, goalLabel, isUnlocked, stageLengthKm, stageOutline, type Difficulty, type StageDef,
 } from '../game/stages'
 import { WEATHER_LABELS } from '../game/weather'
 import type { WeatherType } from '../game/runtime'
-import { TRUCKS, getTruck } from '../vehicle/trucks'
+import { TRUCKS, getTruck, useTruckSpec } from '../vehicle/trucks'
 import { Segmented } from './MainMenu'
 import { Garage } from './Garage'
-import { SuspensionPanel } from './SuspensionPanel'
+import { CustomizePanel } from './CustomizePanel'
 import { Logo, MenuBackdrop, Stars } from './art'
-import { enterFullscreen, Icon, useTouchMode } from './common'
+import { enterFullscreen, Icon, RotateButton, useTouchMode } from './common'
 
 const DIFF_CLASS: Record<Difficulty, string> = { Easy: 'easy', Medium: 'medium', Hard: 'hard', Extreme: 'extreme' }
 
@@ -103,7 +103,8 @@ export function SelectScreen() {
   const lengths = useMemo(() => Object.fromEntries(STAGES.map((s) => [s.id, stageLengthKm(s)])), [])
   const list = useRef<HTMLDivElement>(null)
   const stage = STAGES.find((s) => s.id === stageId) ?? STAGES[0]
-  const truck = getTruck(truckId)
+  const truck = useTruckSpec(truckId)
+  useGameStore((s) => s.unlockAll)
   const open = isUnlocked(stage, progress)
   const metres = (lengths[stage.id] ?? 0) * 1000
   const stars = LEVELS.reduce((n, l) => n + (progress[l.id] ?? 0), 0)
@@ -144,6 +145,7 @@ export function SelectScreen() {
         </div>
         <div className="home-stats">
           <span className="stat-chip"><Icon name="star" filled /> {stars} / {LEVELS.length * 3}</span>
+          <RotateButton />
           <button className="icon-btn" onClick={toMainMenu} title="Main menu"><Icon name="home" /></button>
         </div>
       </header>
@@ -151,8 +153,12 @@ export function SelectScreen() {
       {step === 1 ? (
         <div className="select-body">
           <div className="level-list" ref={list}>
-            <h4>Campaign</h4>
-            {LEVELS.map(card)}
+            {CHAPTERS.map((ch) => (
+              <Fragment key={ch.title}>
+                <h4>{ch.title}</h4>
+                {LEVELS.filter((l) => l.level! >= ch.from && l.level! <= ch.to).map(card)}
+              </Fragment>
+            ))}
             <h4>Free driving</h4>
             {STAGES.filter((s) => s.level === undefined).map(card)}
           </div>
@@ -195,26 +201,30 @@ export function SelectScreen() {
             <div className="truck-tabs">
               {TRUCKS.map((t) => (
                 <button key={t.id} className={t.id === truckId ? 'on' : ''} onClick={() => setTruck(t.id)}>
-                  <span className="paint" style={{ background: t.paint }} />
+                  <span className="paint" style={{ background: getTruck(t.id).paint }} />
                   {t.name}
                 </button>
               ))}
             </div>
-            <div className="truck-info">
-              <h2>{truck.name}</h2>
-              <p>{truck.tagline}</p>
-              <StatBar label="Power" value={truck.stats.power} />
-              <StatBar label="Weight" value={truck.stats.weight} />
-              <StatBar label="Articulation" value={truck.stats.articulation} />
-              <StatBar label="Agility" value={truck.stats.agility} />
-              <h4>Suspension setup</h4>
-              <SuspensionPanel />
-              <div className="fact-row">
-                <span>{truck.mass} kg</span>
-                <span>{truck.doors} doors</span>
-                <span>{{ v8: 'Petrol V8', i6d: 'Turbo-diesel six', i4: 'Petrol four' }[truck.engineSound]}</span>
-              </div>
-            </div>
+            <CustomizePanel
+              truckId={truckId}
+              spec={truck}
+              overview={
+                <div className="truck-info">
+                  <h2>{truck.name}</h2>
+                  <p>{truck.tagline}</p>
+                  <StatBar label="Power" value={truck.stats.power} />
+                  <StatBar label="Weight" value={truck.stats.weight} />
+                  <StatBar label="Articulation" value={truck.stats.articulation} />
+                  <StatBar label="Agility" value={truck.stats.agility} />
+                  <div className="fact-row">
+                    <span>{truck.mass} kg</span>
+                    <span>{truck.doors} doors</span>
+                    <span>{{ v8: 'Petrol V8', i6d: 'Turbo-diesel six', i4: 'Petrol four' }[truck.engineSound]}</span>
+                  </div>
+                </div>
+              }
+            />
           </section>
         </div>
       )}

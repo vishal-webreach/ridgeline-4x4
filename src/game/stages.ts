@@ -1,5 +1,5 @@
 import { buildRoadCurves, sampleHeight, type Road, type TerrainData } from '../environment/terrainGenerator'
-import type { Checkpoint, WeatherType } from './runtime'
+import { stageRuntime, telemetry, type Checkpoint, type WeatherType } from './runtime'
 
 export type Difficulty = 'Easy' | 'Medium' | 'Hard' | 'Extreme'
 
@@ -14,6 +14,8 @@ export type MissionGoal =
   | { kind: 'damage'; /** 0..1 */ max: number }
   | { kind: 'recover'; max: number }
   | { kind: 'winch'; max: number }
+  | { kind: 'tilt'; /** degrees of sideways lean */ max: number }
+  | { kind: 'speed'; /** km/h */ max: number }
 
 export interface Mission {
   title: string
@@ -140,6 +142,76 @@ export const STAGES: StageDef[] = [
     mission: { title: 'The full crossing', brief: 'Prove you own the valley. One truck, one run, bottom to top.', goals: [{ kind: 'time', pace: 1.4 }, { kind: 'damage', max: 0.75 }] },
   },
   {
+    id: 'wolf', level: 15, name: 'Wolf Pass', region: 'Camp track · southern wall',
+    description: 'The whole camp track, then five tiers of hairpins cut into the southern wall.',
+    difficulty: 'Extreme', startHour: 9.5, psi: 14, weather: 'clear', tags: ['Hairpins', 'Climb'],
+    route: [{ road: 'camp', from: [-204, -48], to: [0, -176] }, { road: 'wolf', from: [0, -176], to: [40, -352] }],
+    mission: { title: 'Egg delivery', brief: 'The warden on the pass ordered eggs. Do not let the truck lean, and do not rush.', goals: [{ kind: 'tilt', max: 32 }, { kind: 'damage', max: 0.5 }] },
+  },
+  {
+    id: 'falcon', level: 16, name: 'Falcon Pass', region: 'Razorback · northern wall',
+    description: 'Over Razorback and through the gully, then straight into the rock hairpins of the northern wall.',
+    difficulty: 'Extreme', startHour: 13, psi: 12, weather: 'clear', tags: ['Hairpins', 'Rocks', 'Climb'],
+    route: [{ road: 'valley', from: [0, -176], to: [12, 186] }, { road: 'falcon', from: [12, 186], to: [-56, 350] }],
+    mission: { title: 'Nest watch', brief: 'Carry the camera gear to the falcon nests above the pass.', goals: [{ kind: 'recover', max: 1 }, { kind: 'time', pace: 1.2 }] },
+  },
+  {
+    id: 'granite', level: 17, name: 'Granite Wall', region: 'Rocky trail · western wall',
+    description: 'The full rocky trail against the grain, the west link, and bare granite shelves to the top.',
+    difficulty: 'Extreme', startHour: 15, psi: 10, weather: 'fog', tags: ['Rocks', 'Shelves', 'Fog'],
+    route: [{ road: 'rocky', from: [65, -80], to: [-198, 70] }, { road: 'west', from: [-198, 70], to: [-222, -20] }, { road: 'granite', from: [-222, -20], to: [-352, 84] }],
+    mission: { title: 'Blind shelves', brief: 'Fog on the wall. Keep it slow and keep it on the shelf.', goals: [{ kind: 'speed', max: 30 }, { kind: 'damage', max: 0.6 }] },
+  },
+  {
+    id: 'copper', level: 18, name: 'Copper Wall', region: 'West link · rocky trail · eastern wall',
+    description: 'From one side of the park to the other, then up the red shelves of the eastern wall.',
+    difficulty: 'Extreme', startHour: 7, psi: 12, weather: 'rain', tags: ['Long', 'Rain', 'Climb'],
+    route: [{ road: 'west', from: [-204, -48], to: [-198, 70] }, { road: 'rocky', from: [-198, 70], to: [65, -80] }, { road: 'copper', from: [65, -80], to: [352, 52] }],
+    mission: { title: 'Mine pump', brief: 'The old copper mine is flooding. Bring the spare pump before it is too late.', goals: [{ kind: 'time', pace: 1.3 }, { kind: 'winch', max: 2 }] },
+  },
+  {
+    id: 'twomountains', level: 19, name: 'Two Mountains', region: 'Wolf Pass descent · Iron Mountain climb',
+    description: 'Down every hairpin of Wolf Pass in the dark, past camp, and up the shelf of Iron Mountain for sunrise.',
+    difficulty: 'Extreme', startHour: 4.4, psi: 12, weather: 'clear', tags: ['Night', 'Descent', 'Mountain'],
+    route: [{ road: 'wolf', from: [40, -352], to: [0, -176] }, { road: 'camp', from: [0, -176], to: [-160, -140] }, { road: 'skyline', from: [-160, -140], to: [-236, -195.7] }],
+    mission: { title: 'Night shift', brief: 'Two summits before breakfast.', goals: [{ kind: 'recover', max: 1 }, { kind: 'time', pace: 1.2 }] },
+  },
+  {
+    id: 'peaktopeak', level: 20, name: 'Peak to Peak', region: 'Eagle Peak · rocky trail · Thunder Mountain',
+    description: 'Summit of Eagle Peak to summit of Thunder Mountain, across everything in between.',
+    difficulty: 'Extreme', startHour: 10, psi: 12, weather: 'clear', tags: ['Descent', 'Rocks', 'Mountain'],
+    route: [{ road: 'eagle', from: [74.1, 36.3], to: [65, -80] }, { road: 'rocky', from: [65, -80], to: [-198, 70] }, { road: 'thunder', from: [-198, 70], to: [-126.7, 142.2] }],
+    mission: { title: 'Signal relay', brief: 'Move the relay from one summit to the other without winching once.', goals: [{ kind: 'winch', max: 0 }, { kind: 'damage', max: 0.6 }] },
+  },
+  {
+    id: 'stormcrossing', level: 21, name: 'Storm Crossing', region: 'Falcon Pass · Razorback · Cedar Ridge',
+    description: 'Wall to mountain in a thunderstorm: down Falcon Pass, over Razorback and up Cedar Ridge.',
+    difficulty: 'Extreme', startHour: 17.5, psi: 10, weather: 'storm', tags: ['Storm', 'Long', 'Mountain'],
+    route: [{ road: 'falcon', from: [-56, 350], to: [12, 186] }, { road: 'valley', from: [12, 186], to: [0, -176] }, { road: 'cedar', from: [0, -176], to: [204.5, -155.4] }],
+    mission: { title: 'Power is out', brief: 'The lookout on Cedar Ridge has lost power. Bring the generator through the storm.', goals: [{ kind: 'recover', max: 2 }, { kind: 'tilt', max: 38 }] },
+  },
+  {
+    id: 'widowwolf', level: 22, name: "Widow's Run", region: "Widow's Peak · ridge track · Razorback · Wolf Pass",
+    description: 'From the tallest summit in the park to the top of the southern wall.',
+    difficulty: 'Extreme', startHour: 11, psi: 12, weather: 'clear', tags: ['Very long', 'Descent', 'Climb'],
+    route: [{ road: 'widow', from: [224.6, 115.5], to: [140, 184] }, { road: 'summit', from: [140, 184], to: [12, 186] }, { road: 'valley', from: [12, 186], to: [0, -176] }, { road: 'wolf', from: [0, -176], to: [40, -352] }],
+    mission: { title: 'North to south', brief: 'A full crossing of the park, high point to high point.', goals: [{ kind: 'time', pace: 1.3 }, { kind: 'damage', max: 0.7 }] },
+  },
+  {
+    id: 'eastwest', level: 23, name: 'Wall to Wall', region: 'Copper Wall · rocky trail · Granite Wall',
+    description: 'Down the eastern wall, across the whole rocky trail and up the western wall.',
+    difficulty: 'Extreme', startHour: 14, psi: 10, weather: 'rain', tags: ['Very long', 'Rocks', 'Rain'],
+    route: [{ road: 'copper', from: [352, 52], to: [65, -80] }, { road: 'rocky', from: [65, -80], to: [-198, 70] }, { road: 'west', from: [-198, 70], to: [-222, -20] }, { road: 'granite', from: [-222, -20], to: [-352, 84] }],
+    mission: { title: 'Survey line', brief: 'Carry the survey chain from wall to wall. Every bump costs accuracy.', goals: [{ kind: 'speed', max: 35 }, { kind: 'recover', max: 2 }] },
+  },
+  {
+    id: 'longhaul', level: 24, name: 'The Long Haul', region: 'Iron Mountain · camp · forest · Razorback · Falcon Pass',
+    description: 'The longest drive in the park: off Iron Mountain, through the whole forest, over Razorback and up Falcon Pass.',
+    difficulty: 'Extreme', startHour: 6, psi: 12, weather: 'fog', tags: ['Longest', 'Everything'],
+    route: [{ road: 'skyline', from: [-236, -195.7], to: [-160, -140] }, { road: 'camp', from: [-160, -140], to: [-204, -48] }, { road: 'forest', from: [-204, -48], to: [-21, -110] }, { road: 'valley', from: [-24, -116], to: [12, 186] }, { road: 'falcon', from: [12, 186], to: [-56, 350] }],
+    mission: { title: 'Expedition', brief: 'One truck, one tank, every kind of ground there is.', goals: [{ kind: 'time', pace: 1.2 }, { kind: 'damage', max: 0.8 }] },
+  },
+  {
     id: 'free',
     name: 'Free Roam',
     region: 'Whole valley',
@@ -176,7 +248,15 @@ export interface MissionState {
   damage: number
   recoveries: number
   winchUses: number
+  maxTilt: number
+  topSpeed: number
 }
+
+/** The run so far. */
+export const missionState = (): MissionState => ({
+  elapsed: stageRuntime.elapsed, total: stageRuntime.total, damage: telemetry.damage, recoveries: stageRuntime.recoveries,
+  winchUses: stageRuntime.winchUses, maxTilt: stageRuntime.maxTilt, topSpeed: stageRuntime.topSpeed,
+})
 
 /** Whether the goal is (still) met. */
 export function goalMet(g: MissionGoal, s: MissionState): boolean {
@@ -185,6 +265,8 @@ export function goalMet(g: MissionGoal, s: MissionState): boolean {
     case 'damage': return s.damage <= g.max + 1e-6
     case 'recover': return s.recoveries <= g.max
     case 'winch': return s.winchUses <= g.max
+    case 'tilt': return s.maxTilt <= g.max
+    case 'speed': return s.topSpeed <= g.max
   }
 }
 
@@ -194,6 +276,8 @@ export function goalLabel(g: MissionGoal, total: number): string {
     case 'damage': return `Damage under ${Math.round(g.max * 100)}%`
     case 'recover': return g.max === 0 ? 'No recoveries' : `At most ${g.max} recover${g.max === 1 ? 'y' : 'ies'}`
     case 'winch': return g.max === 0 ? 'No winch' : `Winch at most ${g.max}×`
+    case 'tilt': return `Never lean past ${g.max}°`
+    case 'speed': return `Never faster than ${g.max} km/h`
   }
 }
 
@@ -219,11 +303,22 @@ export function saveStars(stageId: string, stars: number): Record<string, number
   return all
 }
 
+/** Settings → Driving: play any level. */
+export const unlockRules = { all: false }
+
+export const CHAPTERS: { title: string; from: number; to: number }[] = [
+  { title: 'Chapter 1 · First climbs', from: 1, to: 5 },
+  { title: 'Chapter 2 · High country', from: 6, to: 10 },
+  { title: 'Chapter 3 · Long nights', from: 11, to: 14 },
+  { title: 'Chapter 4 · The walls', from: 15, to: 19 },
+  { title: 'Chapter 5 · Expeditions', from: 20, to: 24 },
+]
+
 export const LEVELS = STAGES.filter((s) => s.level !== undefined)
 
 /** Free modes are always open; a level opens when the one before it is finished. */
 export function isUnlocked(stage: StageDef, progress: Record<string, number>): boolean {
-  if (stage.level === undefined || stage.level === 1) return true
+  if (unlockRules.all || stage.level === undefined || stage.level === 1) return true
   const prev = LEVELS.find((s) => s.level === stage.level! - 1)
   return !prev || (progress[prev.id] ?? 0) > 0
 }
@@ -255,7 +350,17 @@ export const ROAM_STARTS: RoamStart[] = [
   { id: 'cedar', name: 'Cedar Ridge trail', road: 'cedar', frac: 0.03 },
   { id: 'widow', name: "Widow's Peak trail", road: 'widow', frac: 0.03 },
   { id: 'baldy', name: 'Old Baldy trail', road: 'baldy', frac: 0.03 },
+  { id: 'wolf', name: 'Wolf Pass trail', road: 'wolf', frac: 0.03 },
+  { id: 'falcon', name: 'Falcon Pass trail', road: 'falcon', frac: 0.03 },
+  { id: 'granite', name: 'Granite Wall trail', road: 'granite', frac: 0.03 },
+  { id: 'copper', name: 'Copper Wall trail', road: 'copper', frac: 0.03 },
   { id: 'ridge', name: 'Ridge Summit', road: 'summit', frac: 0.96 },
+  { id: 'eagletop', name: 'Top of Eagle Peak', road: 'eagle', frac: 0.97 },
+  { id: 'widowtop', name: "Top of Widow's Peak", road: 'widow', frac: 0.97 },
+  { id: 'wolftop', name: 'Top of Wolf Pass', road: 'wolf', frac: 0.97 },
+  { id: 'falcontop', name: 'Top of Falcon Pass', road: 'falcon', frac: 0.97 },
+  { id: 'granitetop', name: 'Top of Granite Wall', road: 'granite', frac: 0.97 },
+  { id: 'coppertop', name: 'Top of Copper Wall', road: 'copper', frac: 0.97 },
 ]
 
 /** World position + heading of a roam start point. */

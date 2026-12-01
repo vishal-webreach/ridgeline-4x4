@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, CanvasTexture, Color, MeshStandardMaterial, MeshBasicMaterial, SRGBColorSpace, type Group, type Mesh } from 'three'
-import { stageRuntime } from './runtime'
+import { stageRuntime, telemetry } from './runtime'
 import { useGameStore } from './store'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 
@@ -19,6 +19,10 @@ export function StageManager() {
     const st = useGameStore.getState()
     if (!S.active || S.finished || !body || st.phase !== 'playing') return
     S.elapsed += Math.min(dt, 0.1)
+    if (S.elapsed > 2) {
+      S.maxTilt = Math.max(S.maxTilt, Math.abs(telemetry.roll))
+      S.topSpeed = Math.max(S.topSpeed, Math.abs(telemetry.speedKmh))
+    }
     const p = body.translation()
 
     // progress along the route (local search around the last index)

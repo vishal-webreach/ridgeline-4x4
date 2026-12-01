@@ -4,7 +4,7 @@ import { VEHICLE } from './vehicleConfig'
 
 /** One tyre + rim of the active truck. Axis = X, outer face = +X. Geometry is shared. */
 export function WheelMesh() {
-  const g = createWheelGeometries(VEHICLE.wheelRadius, VEHICLE.wheelWidth)
+  const g = createWheelGeometries(VEHICLE.wheelRadius, VEHICLE.wheelWidth, VEHICLE.tire.tread)
   return (
     <group>
       <mesh geometry={g.tire} material={M.tire} castShadow />

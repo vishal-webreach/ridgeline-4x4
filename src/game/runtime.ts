@@ -88,6 +88,9 @@ export const stageRuntime = {
   /** mission bookkeeping */
   recoveries: 0,
   winchUses: 0,
+  /** steepest sideways lean (degrees) and top speed (km/h) so far */
+  maxTilt: 0,
+  topSpeed: 0,
   total: 0,
   distanceToGo: 0,
   next: 0,
@@ -103,7 +106,6 @@ export const touchInput = {
   steer: 0,
   throttle: 0,
   brake: 0,
-  handbrake: false,
   inflate: false,
   deflate: false,
   winchIn: false,
