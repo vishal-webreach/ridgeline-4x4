@@ -31,6 +31,11 @@ export const telemetry = {
   repairing: false,
   outOfFuel: false,
   engineLoad: 0,
+  /** fastest tyre surface speed and wheelspin (m/s) */
+  tyreSpeed: 0,
+  wheelspin: 0,
+  /** share of each surface under the grounded tyres (0..1) */
+  surface: { grass: 0, dirt: 1, rock: 0, mud: 0, wood: 0 },
   /** km driven since spawn */
   odometer: 0,
   tirePressure: 30,
@@ -40,6 +45,9 @@ export const telemetry = {
   z: 0,
   heading: 0,
 }
+
+/** Peaks since the audio engine last looked (m/s); written by the physics step. */
+export const audioEvents = { bump: 0, bumpSide: 0, crash: 0, scrape: 0 }
 
 /** One-shot requests from UI/keyboard to the vehicle controller. */
 export const vehicleCommands = {
@@ -97,6 +105,7 @@ export const touchInput = {
   deflate: false,
   winchIn: false,
   winchOut: false,
+  horn: false,
 }
 
 export type WeatherType = 'clear' | 'fog' | 'rain' | 'storm'

@@ -3,7 +3,7 @@ import { touchInput } from '../game/runtime'
 import { useGameStore } from '../game/store'
 import { Icon } from '../ui/common'
 
-type Hold = 'left' | 'right' | 'gas' | 'brake' | 'hb' | 'down' | 'up' | 'win' | 'wout'
+type Hold = 'left' | 'right' | 'gas' | 'brake' | 'hb' | 'down' | 'up' | 'win' | 'wout' | 'horn'
 
 /**
  * On-screen controls for phones and tablets. Every button tracks its own
@@ -18,7 +18,7 @@ export function TouchControls() {
   // never leave a pedal stuck down when the controls disappear (pause, results)
   useEffect(() => () => {
     held.current.clear()
-    Object.assign(touchInput, { steer: 0, throttle: 0, brake: 0, handbrake: false, inflate: false, deflate: false, winchIn: false, winchOut: false })
+    Object.assign(touchInput, { steer: 0, throttle: 0, brake: 0, handbrake: false, inflate: false, deflate: false, winchIn: false, winchOut: false, horn: false })
   }, [])
 
   const sync = () => {
@@ -31,6 +31,7 @@ export function TouchControls() {
     touchInput.inflate = h.has('up')
     touchInput.winchIn = h.has('win')
     touchInput.winchOut = h.has('wout')
+    touchInput.horn = h.has('horn')
   }
 
   const hold = (k: Hold) => ({
@@ -82,6 +83,7 @@ export function TouchControls() {
         <button className="tbtn small winch" {...tap(() => st().toggleWinch())}>WINCH</button>
         <button className="tbtn small" aria-label="Reel winch in" {...hold('win')}>IN</button>
         <button className="tbtn small" aria-label="Pay winch out" {...hold('wout')}>OUT</button>
+        <button className="tbtn small" aria-label="Horn" {...hold('horn')}>HORN</button>
       </div>
 
       {manual && (

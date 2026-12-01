@@ -8,6 +8,7 @@ import { PauseMenu } from './ui/PauseMenu'
 import { ResultsScreen } from './ui/ResultsScreen'
 import { HUD } from './hud/HUD'
 import { TouchControls } from './hud/TouchControls'
+import { UiSounds } from './audio/AudioDriver'
 import { useTouchMode } from './ui/common'
 
 export default function App() {
@@ -19,6 +20,7 @@ export default function App() {
   const inGame = phase === 'playing' || phase === 'paused' || phase === 'results'
   return (
     <div className={`app ${touch ? 'is-touch' : ''}`}>
+      <UiSounds />
       {worldReady && phase !== 'menu' && <GameCanvas />}
       {inGame && <HUD touch={touch} />}
       {inGame && touch && phase === 'playing' && <TouchControls />}

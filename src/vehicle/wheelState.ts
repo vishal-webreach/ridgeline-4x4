@@ -21,6 +21,10 @@ export interface WheelState {
   surfaceMu: number
   surfaceRolling: number
   surfaceMud: number
+  surfaceGrass: number
+  surfaceDirt: number
+  surfaceRock: number
+  surfaceWood: number
   /** steering angle of this wheel (rad, + = left) */
   steerAngle: number
   /** wheel angular velocity (rad/s, + = rolling forward) */
@@ -52,6 +56,10 @@ export function createWheelState(cfg: WheelConfig): WheelState {
     surfaceMu: 0.9,
     surfaceRolling: 0.015,
     surfaceMud: 0,
+    surfaceGrass: 0,
+    surfaceDirt: 1,
+    surfaceRock: 0,
+    surfaceWood: 0,
     steerAngle: 0,
     omega: 0,
     spinAngle: 0,

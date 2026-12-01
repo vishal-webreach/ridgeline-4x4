@@ -7,6 +7,7 @@ import { Icon } from '../ui/common'
 import { timeOfDayLabel } from '../environment/Lighting'
 import { formatTime } from '../game/stages'
 import { GearLever } from './GearLever'
+import { CruiseControl } from './CruiseControl'
 import { weather, winch } from '../game/runtime'
 import { perf } from '../game/perf'
 import { WEATHER_LABELS } from '../game/weather'
@@ -202,6 +203,8 @@ export function HUD({ touch }: { touch: boolean }) {
       <div data-winch className="hud-winch" style={{ display: 'none' }} />
       {showFps && <div data-fps className="hud-fps">— FPS</div>}
       <div data-alert className="hud-alert" style={{ display: 'none' }} />
+
+      <CruiseControl touch={touch} />
 
       {/* bottom-left: tyres + attitude */}
       <div className="hud-bl">

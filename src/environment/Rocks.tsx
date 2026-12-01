@@ -9,14 +9,13 @@ import { useStaticColliders } from '../physics/useStaticColliders'
 import { Surface, WORLD } from './worldConfig'
 import { mulberry32 } from './noise'
 
-const ROCK_CHUNK = 160
+const ROCK_CHUNK = 107
 
 /**
- * Boulders, baked into one static mesh per 160 m chunk (≈16 draw calls for
- * ~600 rocks, culled by the camera and the shadow camera), plus a convex-hull
+ * Boulders, baked into one static mesh per chunk (≈36 draw calls for all of them, culled by the camera and the shadow camera), plus a convex-hull
  * collider per rock built from the same shape.
  */
-export function Rocks({ rocks, texture, shadows, detail, cheap }: { rocks: RockInstance[]; texture: Texture; shadows: boolean; detail: 1 | 2; cheap: boolean }) {
+export function Rocks({ rocks, texture, shadows, cheap }: { rocks: RockInstance[]; texture: Texture; shadows: boolean; cheap: boolean }) {
   const meshes = useMemo(() => {
     const material = cheap
       ? new MeshLambertMaterial({ map: texture, vertexColors: true })
@@ -29,14 +28,32 @@ export function Rocks({ rocks, texture, shadows, detail, cheap }: { rocks: RockI
     const per = Math.ceil(WORLD.size / ROCK_CHUNK)
     const chunks: BufferGeometry[][] = Array.from({ length: per * per }, () => [])
     for (const r of rocks) {
-      const g = getRockGeometry(r.variant, detail).clone()
+      const g = getRockGeometry(r.variant).clone()
       m.compose(p.set(r.x, r.y, r.z), q.set(r.q[0], r.q[1], r.q[2], r.q[3]), s.set(r.sx, r.sy, r.sz))
       g.applyMatrix4(m)
-      const k = 0.75 + rand() * 0.35
-      const tint = [k * (1 + rand() * 0.08), k, k * (0.92 + rand() * 0.06)]
-      const count = g.getAttribute('position').count
-      const colors = new Float32Array(count * 3)
-      for (let i = 0; i < count; i++) colors.set(tint, i * 3)
+      g.computeVertexNormals()
+      const pos = g.getAttribute('position')
+      const nor = g.getAttribute('normal')
+      const uv = g.getAttribute('uv')
+      const k = 0.86 + rand() * 0.3
+      const warm = rand() * 0.07
+      const colors = new Float32Array(pos.count * 3)
+      const height = Math.max(0.2, r.sy)
+      for (let i = 0; i < pos.count; i++) {
+        // planar projection on the dominant axis, in world metres, so the texture never stretches
+        const nx = Math.abs(nor.getX(i))
+        const ny = Math.abs(nor.getY(i))
+        const nz = Math.abs(nor.getZ(i))
+        if (ny >= nx && ny >= nz) uv.setXY(i, pos.getX(i) * 0.3, pos.getZ(i) * 0.3)
+        else if (nx >= nz) uv.setXY(i, pos.getZ(i) * 0.3, pos.getY(i) * 0.3)
+        else uv.setXY(i, pos.getX(i) * 0.3, pos.getY(i) * 0.3)
+        // darker toward the ground, lichen on upward faces of the bigger rocks
+        const ao = 0.62 + 0.38 * Math.min(1, Math.max(0, (pos.getY(i) - r.y) / height + 0.55))
+        const moss = r.sx > 0.8 ? Math.max(0, nor.getY(i) - 0.55) * 0.35 * r.moss : 0
+        colors[i * 3] = k * ao * (1 + warm - moss * 0.55)
+        colors[i * 3 + 1] = k * ao * (1 + moss * 0.1)
+        colors[i * 3 + 2] = k * ao * (0.96 - warm - moss * 0.8)
+      }
       g.setAttribute('color', new Float32BufferAttribute(colors, 3))
       const cx = Math.min(per - 1, Math.max(0, Math.floor((r.x + WORLD.half) / ROCK_CHUNK)))
       const cz = Math.min(per - 1, Math.max(0, Math.floor((r.z + WORLD.half) / ROCK_CHUNK)))
@@ -54,7 +71,7 @@ export function Rocks({ rocks, texture, shadows, detail, cheap }: { rocks: RockI
         mesh.matrixAutoUpdate = false
         return mesh
       })
-  }, [rocks, texture, shadows, detail, cheap])
+  }, [rocks, texture, shadows, cheap])
 
   useEffect(() => () => meshes.forEach((m) => m.geometry.dispose()), [meshes])
 

@@ -95,11 +95,14 @@ function wrapped(size: number, x: number, y: number, r: number, draw: (x: number
   }
 }
 
+/** sharper ground at grazing angles; costs fill rate, so it follows the quality tier */
+let anisotropy = 4
+
 function toTexture(canvas: HTMLCanvasElement, srgb: boolean): Texture {
   const tex = new CanvasTexture(canvas)
   tex.wrapS = tex.wrapT = RepeatWrapping
   tex.colorSpace = srgb ? SRGBColorSpace : NoColorSpace
-  tex.anisotropy = 8
+  tex.anisotropy = anisotropy
   tex.needsUpdate = true
   return tex
 }
@@ -111,7 +114,7 @@ function grassTexture(size: number, rand: Rand) {
   fillNoise(ctx, size, (u, v) => {
     const a = n.sample(u, v)
     const f = fine.sample(u, v)
-    const c = mix([58, 82, 30], [104, 122, 48], a)
+    const c = mix([56, 68, 30], [112, 114, 58], a)
     const k = 0.82 + f * 0.36
     return [c[0] * k, c[1] * k, c[2] * k]
   })
@@ -166,18 +169,55 @@ function dirtTexture(size: number, rand: Rand) {
   return canvas
 }
 
+/** Tileable Worley cells: returns [nearest, second nearest, cell id]. */
+function worley(u: number, v: number, n: number, pts: Float32Array): [number, number, number] {
+  const x = u * n
+  const y = v * n
+  const ix = Math.floor(x)
+  const iy = Math.floor(y)
+  let f1 = 9
+  let f2 = 9
+  let id = 0
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      const cx = (((ix + i) % n) + n) % n
+      const cy = (((iy + j) % n) + n) % n
+      const k = cy * n + cx
+      const dx = ix + i + pts[k * 2] - x
+      const dy = iy + j + pts[k * 2 + 1] - y
+      const d = Math.sqrt(dx * dx + dy * dy)
+      if (d < f1) {
+        f2 = f1
+        f1 = d
+        id = k
+      } else if (d < f2) f2 = d
+    }
+  }
+  return [f1, f2, id]
+}
+
+/** Weathered granite: fractured plates of slightly different tone, fine grain, a little lichen. */
 function rockTexture(size: number, rand: Rand) {
   const { canvas, ctx } = makeCanvas(size)
   const n = new TileNoise([3, 6, 12, 24, 48, 96], rand)
-  const crack = new TileNoise([6, 12, 24], rand)
-  const lichen = new TileNoise([16, 32], rand)
+  const warp = new TileNoise([4, 8, 16], rand)
+  const lichen = new TileNoise([10, 20, 40], rand)
+  const grain = new TileNoise([128, 256], rand)
+  const cells = 5
+  const pts = new Float32Array(cells * cells * 2).map(() => 0.15 + rand() * 0.7)
+  const tone = new Float32Array(cells * cells).map(() => 0.93 + rand() * 0.14)
   fillNoise(ctx, size, (u, v) => {
-    const a = n.sample(u, v, 0.6)
-    const cr = 1 - Math.abs(crack.sample(u, v) * 2 - 1)
-    let c = mix([88, 84, 78], [150, 145, 136], a)
-    if (cr > 0.9) c = mix(c, [45, 42, 38], (cr - 0.9) * 8)
+    const uu = (u + (warp.sample(u, v) - 0.5) * 0.55 + 1) % 1
+    const vv = (v + (warp.sample((u + 0.37) % 1, (v + 0.61) % 1) - 0.5) * 0.55 + 1) % 1
+    const [f1, f2, id] = worley(uu, vv, cells, pts)
+    const a = n.sample(u, v, 0.58)
+    let c = mix([104, 100, 95], [160, 154, 145], a)
+    const k = tone[id] * (0.9 + grain.sample(u, v) * 0.2)
+    c = [c[0] * k, c[1] * k, c[2] * k]
+    const edge = Math.max(0, 1 - (f2 - f1) * 26) * Math.min(1, Math.max(0, a * 3 - 1.1))
+    if (edge > 0) c = mix(c, [78, 74, 70], edge * 0.4)
     const l = lichen.sample(u, v)
-    if (l > 0.68) c = mix(c, [128, 130, 80], Math.min(1, (l - 0.68) * 4))
+    if (l > 0.62) c = mix(c, [134, 132, 92], Math.min(0.55, (l - 0.62) * 4))
     return c
   })
   return canvas
@@ -254,7 +294,8 @@ function normalTexture(size: number, rand: Rand) {
 
 let cache: { size: number; tex: TerrainTextures } | null = null
 
-export function createTerrainTextures(size: number): TerrainTextures {
+export function createTerrainTextures(size: number, aniso: number): TerrainTextures {
+  anisotropy = aniso
   if (cache && cache.size === size) return cache.tex
   const rand = mulberry32(9001)
   const tex: TerrainTextures = {

@@ -1,17 +1,35 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { engineAudio } from './EngineAudio'
-import { telemetry, weather } from '../game/runtime'
+import { stageRuntime, weather } from '../game/runtime'
+import { useGameStore } from '../game/store'
 
-/** Feeds the latest vehicle telemetry and weather into the audio engine once per rendered frame. */
+/** Feeds the latest telemetry and weather into the audio engine once per rendered frame. */
 export function AudioDriver() {
   const lastFlash = useRef(0)
-  useFrame(() => {
-    engineAudio.update(telemetry.rpm, telemetry.engineLoad, telemetry.speedKmh, telemetry.slip, !telemetry.outOfFuel)
-    engineAudio.setRain(weather.rain)
+  const lastCp = useRef(0)
+  useFrame((_, dt) => {
+    const s = useGameStore.getState()
+    engineAudio.update(Math.min(dt, 0.1), s.phase === 'playing', s.lowRange, s.cameraMode === 'hood')
     // thunder follows each lightning flash after a short delay
     if (weather.flash > 0.9 && lastFlash.current <= 0.9) engineAudio.thunder(0.4 + Math.random() * 1.6)
     lastFlash.current = weather.flash
+    if (stageRuntime.next > lastCp.current) engineAudio.checkpoint(false)
+    lastCp.current = stageRuntime.next
   })
+  return null
+}
+
+/** Click feedback for every button in the menus and HUD. */
+export function UiSounds() {
+  useEffect(() => {
+    const on = (e: PointerEvent) => {
+      const b = (e.target as Element | null)?.closest?.('button')
+      // driving controls make their own noise
+      if (b && !b.closest('.touch-ui')) engineAudio.click()
+    }
+    window.addEventListener('pointerdown', on)
+    return () => window.removeEventListener('pointerdown', on)
+  }, [])
   return null
 }

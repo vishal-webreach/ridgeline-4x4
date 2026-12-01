@@ -40,6 +40,10 @@ export const TIME_FLOWS: { label: string; scale: number }[] = [
   { label: 'Fast ×10', scale: 1 / 6 },
 ]
 
+/** Auto throttle: range of the set speed (km/h). */
+export const CRUISE_MIN = 2
+export const CRUISE_MAX = 80
+
 /** Transfer case may only be shifted between HIGH and LOW below this speed. */
 export const LOW_RANGE_MAX_SHIFT_KMH = 8
 
@@ -78,6 +82,9 @@ interface GameState {
   result: StageResult | null
   bestTimes: Record<string, number>
   transmission: Transmission
+  /** auto throttle holds cruiseSpeed (km/h) */
+  cruise: boolean
+  cruiseSpeed: number
   fpsCap: FpsCap
   showFps: boolean
   custom: CustomRoam
@@ -91,6 +98,8 @@ interface GameState {
   setShowFps: (on: boolean) => void
   setCustom: (patch: Partial<CustomRoam>) => void
   toggleTransmission: () => void
+  toggleCruise: () => void
+  setCruiseSpeed: (kmh: number) => void
   shiftUp: () => void
   shiftDown: () => void
   /** manual lever position: -1 = R, 0 = N, 1..5 (manual) or 1 = D (auto) */
@@ -126,7 +135,7 @@ const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<{
       quality: QualitySetting; touch: TouchSetting; muted: boolean; truck: TruckId
-      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam
+      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; cruiseSpeed: number
     }>
   } catch {
     return {}
@@ -136,7 +145,7 @@ const persist = (s: GameState) => {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       quality: s.qualitySetting, touch: s.touchSetting, muted: s.muted, truck: s.truckId,
-      transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom,
+      transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom, cruiseSpeed: s.cruiseSpeed,
     }))
   } catch {
     // ignore
@@ -202,6 +211,8 @@ export const useGameStore = create<GameState>()((set, get) => ({
   bestTimes: loadBestTimes(),
   stageKey: 0,
   transmission: saved.transmission ?? 'auto',
+  cruise: false,
+  cruiseSpeed: Math.min(CRUISE_MAX, Math.max(CRUISE_MIN, saved.cruiseSpeed ?? 12)),
   fpsCap: saved.fpsCap ?? 0,
   showFps: saved.showFps ?? false,
   custom: saved.custom ?? { start: 'basecamp', hour: 12, timeScale: 1 / 60, weather: 'clear', infiniteFuel: true, damage: false },
@@ -232,6 +243,17 @@ export const useGameStore = create<GameState>()((set, get) => ({
     set({ transmission })
     persist(get())
     get().showToast(transmission === 'manual' ? (isTouchDevice() ? 'Manual gearbox – drag the lever or GEAR + / −' : 'Manual gearbox – X / Z or drag the lever') : 'Automatic gearbox')
+  },
+  toggleCruise: () => {
+    const cruise = !get().cruise
+    set({ cruise })
+    get().showToast(cruise ? `Auto throttle on – holding ${get().cruiseSpeed} km/h` : 'Auto throttle off', cruise ? 'good' : 'info')
+  },
+  setCruiseSpeed: (kmh) => {
+    const v = Math.min(CRUISE_MAX, Math.max(CRUISE_MIN, Math.round(kmh)))
+    if (v === get().cruiseSpeed) return
+    set({ cruiseSpeed: v })
+    persist(get())
   },
   shiftUp: () => {
     const c = vehicleRefs.controller
@@ -275,10 +297,10 @@ export const useGameStore = create<GameState>()((set, get) => ({
   startStage: async () => {
     const st = get()
     if (st.phase !== 'select') return
-    engineAudio.start() // must happen inside the tap / click gesture
+    engineAudio.start(getTruck(st.truckId).engineSound) // must happen inside the tap / click gesture
     engineAudio.setMuted(st.muted)
     applyTruck(getTruck(st.truckId))
-    set({ cameraMode: 'chase', fourWD: true, lowRange: false, showHelp: false, toast: null, result: null })
+    set({ cameraMode: 'chase', fourWD: true, lowRange: false, cruise: false, showHelp: false, toast: null, result: null })
 
     // world already loaded for this quality tier: start immediately
     if (st.worldReady && st.worldTier === st.tier && hasWorld()) {
@@ -309,6 +331,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   },
 
   finishStage: (time) => {
+    engineAudio.checkpoint(true)
     const { stageId } = get()
     const newBest = saveBestTime(stageId, time)
     const bestTimes = loadBestTimes()
@@ -321,7 +344,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   retryStage: () => {
     prepareStage(get().stageId, get().custom)
-    set({ phase: 'playing', result: null, lowRange: false, fourWD: true, stageKey: get().stageKey + 1 })
+    set({ phase: 'playing', result: null, cruise: false, lowRange: false, fourWD: true, stageKey: get().stageKey + 1 })
     engineAudio.resume()
   },
 
@@ -402,6 +425,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   recoverVehicle: () => {
     vehicleCommands.recover = true
+    set({ cruise: false })
     get().resume()
     get().showToast('Vehicle recovered')
   },

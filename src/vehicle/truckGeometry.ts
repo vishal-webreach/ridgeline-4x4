@@ -15,7 +15,7 @@ import { bodyDims, type TruckSpec } from './trucks'
 
 export type MatKey =
   | 'paint' | 'trim' | 'plastic' | 'steel' | 'chrome' | 'frame' | 'glass' | 'headlight' | 'amber'
-  | 'taillight' | 'reverse' | 'lightbar' | 'bedLiner' | 'tire' | 'rim' | 'rimAccent' | 'case' | 'boards' | 'red'
+  | 'taillight' | 'reverse' | 'lightbar' | 'bedLiner' | 'tire' | 'rim' | 'rimAccent' | 'case' | 'boards' | 'red' | 'lens' | 'plate' | 'strap' | 'canvas'
 
 type P2 = [number, number]
 type V3 = [number, number, number]
@@ -108,6 +108,12 @@ function pane(b: PartBuilder, w: number, h: number, center: Vector3, normal: Vec
 export interface TruckVisual {
   parts: { mat: MatKey; geometry: BufferGeometry }[]
   headlights: V3[]
+  /** lamp centres for glow sprites */
+  tails: V3[]
+  reverses: V3[]
+  stopLamp: V3
+  lightBar: V3 | null
+  rear: number
 }
 
 const cache = new Map<string, TruckVisual>()
@@ -213,15 +219,30 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
   // ---- rear end ---------------------------------------------------------------------
   b.box('steel', [W + 0.08, 0.22, 0.24], [0, 0.24, rear - 0.12])
   b.tube('chrome', [-0.6, 0.06, rear + 0.12], [-0.6, 0.06, rear - 0.24], 0.04)
+  // big wrap-around lamp clusters: amber over red over white
+  const tails: V3[] = []
+  const reverses: V3[] = []
+  const tx = hw - 0.11
+  const ty = pickup ? 0.79 : 0.74
   for (const s of [1, -1]) {
-    if (pickup) {
-      b.box('taillight', [0.075, 0.3, 0.04], [s * (hw - 0.035), 0.8, rear - 0.012])
-      b.box('reverse', [0.08, 0.13, 0.05], [s * (hw - 0.035), 0.58, rear - 0.016])
-    } else {
-      b.box('taillight', [0.12, 0.36, 0.04], [s * (hw - 0.1), 0.72, rear - 0.01])
-      b.box('reverse', [0.14, 0.13, 0.05], [s * (hw - 0.1), 0.47, rear - 0.014])
-    }
+    b.box('plastic', [0.25, 0.56, 0.06], [s * tx, ty, rear - 0.015])
+    b.box('amber', [0.19, 0.1, 0.06], [s * tx, ty + 0.19, rear - 0.035])
+    b.box('taillight', [0.2, 0.24, 0.07], [s * tx, ty + 0.005, rear - 0.04])
+    b.box('taillight', [0.05, 0.24, 0.16], [s * (hw + 0.012), ty + 0.005, rear + 0.05])
+    b.box('reverse', [0.19, 0.1, 0.06], [s * tx, ty - 0.185, rear - 0.035])
+    // LED strip in the bumper + reflector
+    b.box('taillight', [0.34, 0.055, 0.03], [s * 0.64, 0.3, rear - 0.25])
+    b.box('reverse', [0.12, 0.055, 0.03], [s * 0.38, 0.3, rear - 0.25])
+    tails.push([s * tx, ty + 0.01, rear - 0.12])
+    reverses.push([s * tx, ty - 0.185, rear - 0.12])
+    // recovery points and mud flaps
+    b.box('red', [0.07, 0.11, 0.1], [s * 0.52, 0.16, rear - 0.27])
+    b.box('plastic', [0.3, 0.34, 0.025], [s * (spec.track / 2), -0.02, rz - spec.wheelRadius - 0.2], [0.12, 0, 0])
+    b.box('plastic', [0.3, 0.26, 0.025], [s * (spec.track / 2), 0.02, fz - spec.wheelRadius - 0.2], [0.12, 0, 0])
   }
+  const stopLamp: V3 = pickup ? [0, 1.56, d.cabBack - 0.02] : [0, 1.6, rear + 0.1]
+  b.box('taillight', [0.62, 0.06, 0.05], stopLamp)
+  b.box('plate', [0.42, 0.13, 0.02], [pickup ? 0 : 0.55, pickup ? 0.3 : 0.3, rear - 0.255])
 
   // ---- pickup bed / wagon tailgate -------------------------------------------------------
   if (pickup) {
@@ -312,7 +333,75 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
     }
   }
 
-  const visual = { parts: b.build(), headlights }
+  // ---- fine detail --------------------------------------------------------------------
+  // headlamp bezels + daytime strips, number plate, winch drum with hawse and hook
+  for (const s of [1, -1]) {
+    b.box('chrome', [0.34, 0.02, 0.05], [s * 0.76, 0.7, front + 0.052])
+    b.box('chrome', [0.34, 0.02, 0.05], [s * 0.76, 0.54, front + 0.052])
+    b.disc('lens', 0.055, 0.02, [s * 0.69, 0.62, front + 0.075], 12)
+    b.disc('lens', 0.055, 0.02, [s * 0.83, 0.62, front + 0.075], 12)
+    b.box('lightbar', [0.2, 0.035, 0.02], [s * 0.8, 0.33, front + 0.295])
+    // bumper wings, jacking bosses, side steps
+    b.box('steel', [0.2, 0.2, 0.34], [s * (hw + 0.02), 0.24, front + 0.02], [0, s * 0.35, 0])
+    b.box('steel', [0.14, 0.04, 0.5], [s * (hw + 0.07), 0.14, (fz + rz) / 2 + 0.1])
+    // fender bolts
+    for (const z of [fz, rz]) for (let i = 0; i < 5; i++) {
+      const a = 0.5 + i * 0.54
+      b.disc('steel', 0.018, 0.02, [s * (hw + 0.1), archYc + Math.sin(a) * (archR + 0.02), z + Math.cos(a) * (archR + 0.02)], 6)
+    }
+    // door mouldings, window trim, grab handle, fuel flap
+    b.box('plastic', [0.018, 0.07, bPillar - (pickup ? d.cabBack : rear) + 0.9], [s * (hw + 0.006), 0.42, (zW + (pickup ? d.cabBack : rear + 0.5)) / 2])
+    b.box('trim', [0.012, 0.035, zW - cabBase - 0.1], [s * (cabW / 2 + 0.008), 0.985, (zW + cabBase) / 2])
+    // indicators on the mirrors
+    b.box('amber', [0.02, 0.035, 0.12], [s * (cabW / 2 + 0.165), 1.15, zW - 0.18])
+    b.box('glass', [0.06, 0.13, 0.012], [s * (cabW / 2 + 0.14), 1.1, zW - 0.302])
+    // wipers
+    b.tube('plastic', [s * 0.1, 0.985, zW + 0.03], [s * 0.55, 1.16, zW - 0.08], 0.011, 4)
+  }
+  b.box('plate', [0.46, 0.14, 0.02], [0, 0.22, front + 0.3])
+  b.tube('steel', [0.2, 0.4, front + 0.14], [-0.2, 0.4, front + 0.14], 0.075, 10)
+  b.tube('strap', [0.14, 0.4, front + 0.14], [-0.14, 0.4, front + 0.14], 0.085, 10)
+  b.box('chrome', [0.3, 0.07, 0.04], [0, 0.36, front + 0.3])
+  b.box('red', [0.06, 0.06, 0.1], [0, 0.35, front + 0.36])
+  // hood: louvres and latches
+  for (const s of [1, -1]) for (let i = 0; i < 4; i++) b.box('plastic', [0.2, 0.012, 0.03], [s * 0.28, 0.975, (zW + front) / 2 + 0.35 - i * 0.07], [0.055, 0, 0])
+  b.tube('plastic', [-0.3, 1.64, roofBack + 0.35], [-0.3, 2.0, roofBack + 0.25], 0.007, 4)
+  if (spec.accessories.roofRack) {
+    const rf = zW - 0.62
+    const rb = pickup ? roofBack + 0.05 : rear + 0.25
+    const rx = cabW / 2 - 0.08
+    // rolled awning along the side, straps over the cargo, side rails, hi-lift jack
+    b.tube('canvas', [rx + 0.14, 1.79, rb + 0.05], [rx + 0.14, 1.79, rf - 0.05], 0.085, 10)
+    for (let z = rb + 0.15; z < rf; z += 0.55) b.tube('strap', [rx + 0.14, 1.79, z], [rx + 0.14, 1.79, z + 0.035], 0.09, 10)
+    for (const s of [1, -1]) b.tube('frame', [s * rx, 1.9, rb], [s * rx, 1.9, rf], 0.018, 6)
+    for (const z of [rb, (rb + rf) / 2, rf]) for (const s of [1, -1]) b.tube('frame', [s * rx, 1.76, z], [s * rx, 1.9, z], 0.016, 5)
+    const caseLen = Math.min(1.0, (rf - rb) * 0.42)
+    for (const f of [0.25, 0.75]) b.box('strap', [0.87, 0.335, 0.035], [0.2, 1.922, rb + 0.1 + caseLen * f])
+    b.box('steel', [0.86, 0.02, caseLen + 0.01], [0.2, 2.06, rb + 0.1 + caseLen / 2])
+    for (const f of [0.2, 0.8]) b.box('chrome', [0.02, 0.07, 0.06], [0.2 + 0.43, 1.98, rb + 0.1 + caseLen * f])
+    if (!pickup) {
+      b.tube('red', [-rx - 0.06, 1.82, rb + 0.5], [-rx - 0.06, 1.82, rb + 1.5], 0.025, 6)
+      b.box('red', [0.06, 0.16, 0.1], [-rx - 0.06, 1.82, rb + 0.6])
+      // rear ladder
+      for (const lx of [-0.72, -0.5]) b.tube('steel', [lx, 0.72, rear - 0.07], [lx, 1.72, rear + 0.1], 0.016, 5)
+      for (let i = 0; i < 4; i++) b.tube('steel', [-0.72, 0.85 + i * 0.22, rear - 0.05 + i * 0.037], [-0.5, 0.85 + i * 0.22, rear - 0.05 + i * 0.037], 0.013, 5)
+      // swing-out jerry can
+      b.box('red', [0.2, 0.44, 0.2], [0.62, 0.92, rear - 0.16])
+      b.box('steel', [0.22, 0.03, 0.22], [0.62, 0.92, rear - 0.16])
+      b.box('plastic', [0.012, 0.8, 0.01], [0.35, 0.75, rear - 0.006])
+    } else {
+      // load in the bed: cooler, roll bag, box
+      const bz = d.cabBack - 0.4
+      b.box('plate', [0.55, 0.36, 0.4], [0.5, 0.86, bz])
+      b.box('steel', [0.57, 0.05, 0.42], [0.5, 1.05, bz])
+      b.box('case', [0.6, 0.3, 0.42], [-0.45, 0.84, bz])
+      b.tube('canvas', [-0.8, 1.06, bz], [-0.1, 1.06, bz], 0.11, 10)
+      for (const x of [-0.65, -0.25]) b.tube('strap', [x, 1.06, bz], [x + 0.04, 1.06, bz], 0.115, 10)
+    }
+  }
+
+  const lightBar: V3 | null = spec.accessories.roofRack ? [0, 1.8, zW - 0.56] : null
+  const visual: TruckVisual = { parts: b.build(), headlights, tails, reverses, stopLamp, lightBar, rear }
   cache.set(spec.id, visual)
   return visual
 }

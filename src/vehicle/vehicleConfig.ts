@@ -155,9 +155,9 @@ export const VEHICLE = {
    */
   damage: {
     /** velocity change per step (m/s) that counts as an impact (≈ 7 g at 60 Hz) */
-    impactDv: 1.2,
+    impactDv: 1.8,
     /** damage per m/s of velocity change above the threshold */
-    perDv: 0.035,
+    perDv: 0.03,
     /** engine power lost at 100 % damage */
     powerLoss: 0.45,
     repairRate: 0.08,

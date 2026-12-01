@@ -1,18 +1,16 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Environment, Sky } from '@react-three/drei'
+import { Environment } from '@react-three/drei'
+import { EnvDome, SkyDome, skyState } from './SkyDome'
 import {
   AdditiveBlending, BufferGeometry, Color, Float32BufferAttribute, Fog, Object3D, Points, PointsMaterial, Vector3,
-  type DirectionalLight, type HemisphereLight, type ShaderMaterial,
+  type DirectionalLight, type HemisphereLight,
 } from 'three'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { lighting, weather } from '../game/runtime'
 import { useGameStore } from '../game/store'
 import type { QualityProfile } from '../game/quality'
 import { mulberry32 } from './noise'
-
-const SKY = { turbidity: 5.5, rayleigh: 1.1, mieCoefficient: 0.004, mieDirectionalG: 0.82 }
-const NOON_SUN = new Vector3(-0.42, 0.62, 0.66).normalize().multiplyScalar(1000)
 
 const smooth = (e0: number, e1: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
@@ -39,16 +37,19 @@ export function timeOfDayLabel(h: number) {
 }
 
 const C = {
-  fogDay: new Color('#c6d4dd'),
-  fogGold: new Color('#d9a982'),
-  fogNight: new Color('#0c1424'),
+  fogDay: new Color('#b4cad8'),
+  fogGold: new Color('#e0a274'),
+  fogNight: new Color('#16233c'),
+  zenDay: new Color('#2f6fb8'),
+  zenGold: new Color('#4c5f95'),
+  zenNight: new Color('#070f26'),
   sunDay: new Color('#fff0da'),
   sunLow: new Color('#ffad66'),
   moon: new Color('#9fb6ff'),
   skyDay: new Color('#c4dcf2'),
-  skyNight: new Color('#1b2944'),
+  skyNight: new Color('#4a66a0'),
   groundDay: new Color('#5d5538'),
-  groundNight: new Color('#0b0c10'),
+  groundNight: new Color('#1a2030'),
 }
 
 /**
@@ -60,8 +61,6 @@ const C = {
 export function Lighting({ profile }: { profile: QualityProfile }) {
   const light = useRef<DirectionalLight>(null)
   const hemi = useRef<HemisphereLight>(null)
-  const skyMat = useRef<ShaderMaterial | null>(null)
-  const skyMesh = useRef<Object3D | null>(null)
   const grey = useMemo(() => new Color(), [])
   const target = useMemo(() => new Object3D(), [])
   const center = useMemo(() => new Vector3(), [])
@@ -71,7 +70,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
   // narrow selectors: re-rendering on every resize would re-bake the environment map
   const scene = useThree((s) => s.scene)
   const gl = useThree((s) => s.gl)
-  const envSky = useMemo(() => <Sky sunPosition={NOON_SUN} {...SKY} />, [])
+  const envSky = useMemo(() => <EnvDome />, [])
 
   const stars = useMemo(() => {
     const rand = mulberry32(7)
@@ -88,7 +87,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
     const m = new PointsMaterial({ color: '#ffffff', size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false, blending: AdditiveBlending })
     const p = new Points(g, m)
     p.frustumCulled = false
-    p.renderOrder = -1
+    p.renderOrder = -9
     return p
   }, [profile.tier, profile.cameraFar])
 
@@ -111,7 +110,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
     lighting.daylight = daylight
     lighting.headlightsOn = lighting.manualHeadlights ?? daylight < 0.4
 
-    skyMat.current?.uniforms.sunPosition.value.copy(sunDir).multiplyScalar(1000)
+    skyState.sunDir.copy(sunDir)
 
     const l = light.current
     if (l) {
@@ -122,7 +121,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
       } else {
         lightDir.set(0.35, 0.85, -0.4).normalize()
         l.color.copy(C.moon)
-        l.intensity = 0.45 * smooth(0, -0.12, sinEl) * (1 - 0.8 * weather.overcast)
+        l.intensity = 1.15 * smooth(0, -0.12, sinEl) * (1 - 0.55 * weather.overcast)
       }
       const obj = vehicleRefs.object
       if (obj) obj.getWorldPosition(center)
@@ -139,14 +138,14 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
 
     const h = hemi.current
     if (h) {
-      h.intensity = (0.14 + 0.48 * daylight) * (1 - 0.25 * weather.overcast) + weather.flash * 2.5
+      h.intensity = (0.68 + 0.17 * daylight) * (1 - 0.12 * weather.overcast) + weather.flash * 2.5
       h.color.copy(C.skyNight).lerp(C.skyDay, daylight)
       h.groundColor.copy(C.groundNight).lerp(C.groundDay, daylight)
     }
 
     fogColor.copy(C.fogNight).lerp(C.fogGold, smooth(-0.12, 0.04, sinEl)).lerp(C.fogDay, smooth(0.06, 0.32, sinEl))
     // overcast / fog / rain: grey the fog, pull it in, and hide the sky behind it
-    grey.setRGB(0.5, 0.54, 0.57).multiplyScalar(0.18 + 0.82 * daylight)
+    grey.setRGB(0.42, 0.47, 0.52).multiplyScalar(0.12 + 0.88 * daylight)
     fogColor.lerp(grey, weather.overcast * 0.85)
     if (weather.flash > 0) fogColor.lerp(C.skyDay, weather.flash * 0.5)
     const fog = scene.fog as Fog | null
@@ -155,11 +154,13 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
       fog.near = profile.fogNear + (12 - profile.fogNear) * weather.fog
       fog.far = profile.fogFar + (150 - profile.fogFar) * weather.fog
     }
-    if (skyMesh.current) skyMesh.current.visible = weather.overcast < 0.55
+    skyState.horizon.copy(fogColor)
+    skyState.zenith.copy(C.zenNight).lerp(C.zenGold, smooth(-0.14, 0.05, sinEl)).lerp(C.zenDay, smooth(0.06, 0.34, sinEl)).lerp(grey, weather.overcast * 0.9)
+    skyState.sunColor.copy(C.sunLow).lerp(C.sunDay, smooth(0.02, 0.4, sinEl))
     if (!scene.background || !(scene.background instanceof Color)) scene.background = new Color()
     ;(scene.background as Color).copy(fogColor)
-    if (profile.envMap) scene.environmentIntensity = (0.04 + 0.55 * daylight) * (1 - 0.5 * weather.overcast)
-    gl.toneMappingExposure = 1 + 0.45 * (1 - daylight) + weather.flash * 1.2
+    if (profile.envMap) scene.environmentIntensity = (0.14 + 0.5 * daylight) * (1 - 0.5 * weather.overcast)
+    gl.toneMappingExposure = 1 + 0.75 * (1 - daylight) + weather.flash * 1.2
 
     const starMat = stars.material as PointsMaterial
     starMat.opacity = (1 - smooth(-0.14, 0.04, sinEl)) * (1 - weather.overcast)
@@ -169,7 +170,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
 
   return (
     <>
-      <Sky ref={(s) => { skyMat.current = s?.material ?? null; skyMesh.current = s }} sunPosition={NOON_SUN} {...SKY} />
+      <SkyDome radius={profile.cameraFar * 0.5} octaves={profile.tier === 'low' ? 3 : 5} />
       {profile.envMap && (
         <Environment resolution={64} frames={1} environmentIntensity={0.55}>
           {envSky}

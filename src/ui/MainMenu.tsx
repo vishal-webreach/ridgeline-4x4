@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { FPS_CAPS, useGameStore, type FpsCap, type TouchSetting, type Transmission } from '../game/store'
 import { detectTier, QUALITY_LABELS, type QualitySetting } from '../game/quality'
+import { useAudioSettings, type VolumeKey } from '../audio/audioSettings'
 import { ControlsHelp } from './ControlsHelp'
 import { fullscreenSupported, toggleFullscreen, useTouchMode, Icon } from './common'
 
@@ -13,6 +14,18 @@ export function Segmented<T extends string>({ value, options, labels, onChange }
         </button>
       ))}
     </div>
+  )
+}
+
+function VolumeSlider({ label, id }: { label: string; id: VolumeKey }) {
+  const value = useAudioSettings((s) => s[id])
+  const set = useAudioSettings((s) => s.set)
+  return (
+    <label className="setting volume">
+      <span>{label}</span>
+      <input type="range" min={0} max={100} value={Math.round(value * 100)} onChange={(e) => set(id, Number(e.target.value) / 100)} />
+      <b>{Math.round(value * 100)}%</b>
+    </label>
   )
 }
 
@@ -57,6 +70,9 @@ export function SettingsPanel() {
         <span>Sound</span>
         <Segmented<'on' | 'off'> value={muted ? 'off' : 'on'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => (v === 'off') !== muted && toggleMute()} />
       </div>
+      <VolumeSlider label="Master volume" id="master" />
+      <VolumeSlider label="Engine" id="engine" />
+      <VolumeSlider label="Tyres, effects & nature" id="world" />
     </div>
   )
 }

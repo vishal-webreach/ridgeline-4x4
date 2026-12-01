@@ -1,20 +1,22 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { SimplexNoise, mulberry32, randRange, smoothstep, type Rand } from './noise'
-import { WORLD, FEATURES } from './worldConfig'
+import { WORLD, FEATURES, TRAIL_FEATURES } from './worldConfig'
 import {
   TerrainShape, buildRoadCurves, buildTerrain, nearestRoadSample, sampleField, sampleHeight,
   type Pad, type Road, type TerrainData,
 } from './terrainGenerator'
 import { createTerrainTextures, type TerrainTextures } from './textures'
-import { ROCK_VARIANTS } from './propGeometry'
+import { BOULDERS, CHUNKS, SLABS } from './propGeometry'
 import { PROFILES, type QualityTier } from '../game/quality'
 
-export interface TreeInstance { x: number; y: number; z: number; scale: number; rot: number; species: 0 | 1; tint: number }
+export interface TreeInstance { x: number; y: number; z: number; scale: number; rot: number; species: 0 | 1 | 2; tint: number }
 export interface RockInstance {
   x: number; y: number; z: number
   sx: number; sy: number; sz: number
   q: [number, number, number, number]
   variant: number
+  /** 0..1 how much lichen grows on it */
+  moss: number
 }
 export interface PropInstance { x: number; y: number; z: number; scale: number; rot: number }
 export interface GrassChunk { matrices: Float32Array; count: number; cx: number; cz: number; radius: number }
@@ -32,6 +34,8 @@ export interface WorldData {
   bushes: PropInstance[]
   logs: LogInstance[]
   grass: GrassChunk[]
+  pebbles: GrassChunk[]
+  twigs: GrassChunk[]
   spawn: Placement
   fuelStation: Placement
   markers: Marker[]
@@ -75,7 +79,7 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
 
   onProgress(0.42, 'Painting terrain textures…')
   await tick()
-  const textures = createTerrainTextures(q.textureSize)
+  const textures = createTerrainTextures(q.textureSize, [2, 4, 8][q.terrainDetail])
 
   const spawnRoad = nearestRoadSample(loop, FEATURES.spawnNear.x, FEATURES.spawnNear.z)
   const spawn: Placement = {
@@ -113,8 +117,10 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
   const bushes = placeBushes(terrain, rand, q.bushes, blocked)
   const grass = placeGrass(terrain, rand, q.grass, blocked)
   const logs = placeLogs(terrain, shape, roads, rand, blocked)
+  const pebbles = placeDebris(terrain, rand, Math.round(q.grass * 0.3), 'pebble')
+  const twigs = placeDebris(terrain, rand, Math.round(q.grass * 0.035), 'twig', (x, z) => shape.forestDensity(x, z) > 0.4)
 
-  const world: WorldData = { tier, terrain, roads, trees, rocks, bushes, logs, grass, spawn, fuelStation, markers, textures }
+  const world: WorldData = { tier, terrain, roads, trees, rocks, bushes, logs, grass, pebbles, twigs, spawn, fuelStation, markers, textures }
   cache.clear() // keep a single world in memory (mobile friendly)
   cache.set(tier, world)
   onProgress(0.85, 'World ready')
@@ -122,6 +128,13 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
 }
 
 // ---------------------------------------------------------------------------
+
+/** Conifers dominate, more so with altitude; a few dead snags everywhere. */
+function pickSpecies(r: number, y: number): 0 | 1 | 2 {
+  const snag = y > 25 ? 0.2 : 0.09
+  const broad = y > 25 ? 0.03 : 0.2
+  return r < snag ? 2 : r < snag + broad ? 1 : 0
+}
 
 function placeTrees(t: TerrainData, shape: TerrainShape, rand: Rand, target: number, blocked: (x: number, z: number) => boolean) {
   const trees: TreeInstance[] = []
@@ -141,9 +154,10 @@ function placeTrees(t: TerrainData, shape: TerrainShape, rand: Rand, target: num
     if (blocked(x, z)) continue
     trees.push({
       x, y: y - 0.15, z,
-      scale: randRange(rand, 0.75, 1.45),
+      // mixed ages: saplings to tall old trees
+      scale: rand() < 0.22 ? randRange(rand, 0.35, 0.7) : randRange(rand, 0.8, 1.6),
       rot: rand() * Math.PI * 2,
-      species: rand() < 0.72 ? 0 : 1,
+      species: pickSpecies(rand(), y),
       tint: randRange(rand, 0.8, 1.15),
     })
   }
@@ -153,18 +167,103 @@ function placeTrees(t: TerrainData, shape: TerrainShape, rand: Rand, target: num
 const _q = new Quaternion()
 const _e = new Euler()
 
-function makeRock(t: TerrainData, rand: Rand, x: number, z: number, scale: number, sink: number, flatten = 1): RockInstance {
+const pick = (rand: Rand, list: number[]) => list[Math.floor(rand() * list.length)]
+const _n = new Vector3()
+const _up = new Vector3(0, 1, 0)
+const _qy = new Quaternion()
+
+function groundNormal(t: TerrainData, x: number, z: number) {
+  const e = 1.2
+  return _n.set(sampleHeight(t, x - e, z) - sampleHeight(t, x + e, z), 2 * e, sampleHeight(t, x, z - e) - sampleHeight(t, x, z + e)).normalize()
+}
+
+function makeRock(t: TerrainData, rand: Rand, x: number, z: number, scale: number, sink: number, flatten = 1, shapes = scale > 0.75 ? BOULDERS : CHUNKS): RockInstance {
   _e.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5)
   _q.setFromEuler(_e)
-  const sy = scale * randRange(rand, 0.55, 0.9) * flatten
+  const sy = scale * randRange(rand, 0.62, 0.95) * flatten
   return {
     x, z,
     y: sampleHeight(t, x, z) - sy * sink,
-    sx: scale * randRange(rand, 0.8, 1.25),
+    sx: scale * randRange(rand, 0.85, 1.25),
     sy,
-    sz: scale * randRange(rand, 0.8, 1.25),
+    sz: scale * randRange(rand, 0.85, 1.25),
     q: [_q.x, _q.y, _q.z, _q.w],
-    variant: Math.floor(rand() * ROCK_VARIANTS),
+    variant: pick(rand, shapes),
+    moss: rand(),
+  }
+}
+
+/** Flat slab bedded into the slope, its top `rise` metres proud of the ground. */
+function makeSlab(t: TerrainData, rand: Rand, x: number, z: number, yaw: number, sx: number, sz: number, rise: number): RockInstance {
+  const n = groundNormal(t, x, z)
+  _q.setFromUnitVectors(_up, n.lerp(_up, 0.25).normalize())
+  _qy.setFromAxisAngle(_up, yaw + (rand() - 0.5) * 0.35)
+  _q.multiply(_qy)
+  const sy = randRange(rand, 0.9, 1.3)
+  return { x, z, y: sampleHeight(t, x, z) + rise - 0.27 * sy, sx, sy, sz, q: [_q.x, _q.y, _q.z, _q.w], variant: pick(rand, SLABS), moss: rand() * 0.4 }
+}
+
+/** Ledge steps, rubble fields and boulders lining the trails. */
+function placeTrailFeatures(t: TerrainData, roads: Road[], rand: Rand, rocks: RockInstance[], blocked: (x: number, z: number, extra?: number) => boolean) {
+  for (const road of roads) {
+    const features = TRAIL_FEATURES[road.def.id]
+    if (!features) continue
+    const hw = road.def.halfWidth
+    const at = (i: number) => {
+      const j = Math.min(road.n - 2, Math.max(0, i))
+      const x = road.pts[j * 2]
+      const z = road.pts[j * 2 + 1]
+      const dx = road.pts[j * 2 + 2] - x
+      const dz = road.pts[j * 2 + 3] - z
+      const l = Math.hypot(dx, dz) || 1
+      return { x, z, fx: dx / l, fz: dz / l, yaw: Math.atan2(dx, dz) }
+    }
+    for (const f of features) {
+      const i0 = Math.floor(f.from * road.n)
+      const i1 = Math.ceil(f.to * road.n)
+      if (f.type === 'ledge') {
+        for (let i = i0; i <= i1; i += 2) {
+          const c = at(i)
+          if (blocked(c.x, c.z)) continue
+          // a row of slabs right across the trail; every row is a different step height
+          const rise = randRange(rand, 0.18, 0.34)
+          for (let off = -hw; off <= hw; off += 1.7) {
+            const o = off + randRange(rand, -0.25, 0.25)
+            const a = randRange(rand, -0.5, 0.5)
+            rocks.push(makeSlab(t, rand, c.x - c.fz * o + c.fx * a, c.z + c.fx * o + c.fz * a, c.yaw, randRange(rand, 0.95, 1.35), randRange(rand, 0.95, 1.5), rise * randRange(rand, 0.7, 1.2)))
+          }
+        }
+      } else if (f.type === 'rubble') {
+        for (let i = i0; i <= i1; i++) {
+          const c = at(i)
+          if (blocked(c.x, c.z)) continue
+          for (let k = 0; k < 6; k++) {
+            const o = randRange(rand, -hw - 0.6, hw + 0.6)
+            const a = randRange(rand, -1.6, 1.6)
+            const s = rand() < 0.2 ? randRange(rand, 0.5, 0.64) : randRange(rand, 0.22, 0.46)
+            rocks.push(makeRock(t, rand, c.x - c.fz * o + c.fx * a, c.z + c.fx * o + c.fz * a, s, 0.35, 0.85, CHUNKS))
+          }
+          if (rand() < 0.35) {
+            const o = randRange(rand, -hw, hw)
+            rocks.push(makeSlab(t, rand, c.x - c.fz * o, c.z + c.fx * o, rand() * 6, randRange(rand, 0.8, 1.2), randRange(rand, 0.8, 1.2), randRange(rand, 0.08, 0.2)))
+          }
+        }
+      }
+    }
+    // boulders standing along the edges, clear of the driving line
+    for (let i = 3; i < road.n - 3; i++) {
+      if (rand() > 0.34) continue
+      const c = at(i)
+      const side = rand() < 0.5 ? -1 : 1
+      const s = rand() < 0.25 ? randRange(rand, 1.4, 2.4) : randRange(rand, 0.7, 1.3)
+      const o = side * (hw + s + randRange(rand, 0.5, 2.6))
+      const x = c.x - c.fz * o
+      const z = c.z + c.fx * o
+      if (blocked(x, z)) continue
+      // stay off every trail, including other bends of this one
+      if (sampleField(t, t.roadDist, x, z) < s + 0.2) continue
+      rocks.push(makeRock(t, rand, x, z, s, 0.28))
+    }
   }
 }
 
@@ -208,10 +307,13 @@ function placeRocks(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ra
         const z = pz + sideZ * off + randRange(rand, -1, 1)
         if (blocked(x, z)) continue
         const big = rand() < (isRocky ? 0.3 : 0.15)
-        rocks.push(makeRock(t, rand, x, z, big ? randRange(rand, 0.7, 1.05) : randRange(rand, 0.28, 0.68), 0.38, 0.75))
+        rocks.push(makeRock(t, rand, x, z, big ? randRange(rand, 0.55, 0.78) : randRange(rand, 0.25, 0.52), 0.38, 0.75))
       }
     }
   }
+
+  placeTrailFeatures(t, roads, rand, rocks, blocked)
+  const wild = rocks.length
 
   // 3) hill climb – outcrops on the flanks
   const H = FEATURES.hill
@@ -241,7 +343,7 @@ function placeRocks(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ra
   }
 
   // 5) scattered boulders across the valley
-  for (let trial = 0; trial < 4000 && rocks.length < 780; trial++) {
+  for (let trial = 0; trial < 4000 && rocks.length < wild + 330; trial++) {
     const x = randRange(rand, -lim, lim)
     const z = randRange(rand, -lim, lim)
     if (sampleField(t, t.roadDist, x, z) < 2.5) continue
@@ -252,7 +354,7 @@ function placeRocks(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ra
   }
 
   // 6) large cliffs/boulders in the boundary mountains
-  for (let trial = 0; trial < 3000 && rocks.length < 860; trial++) {
+  for (let trial = 0; trial < 3000 && rocks.length < wild + 420; trial++) {
     const x = randRange(rand, -lim, lim)
     const z = randRange(rand, -lim, lim)
     if (shape.edgeFactor(x, z) < 0.55) continue
@@ -348,7 +450,7 @@ function placeLogs(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ran
       })
     }
   }
-  across('valley', [0.08, 0.14, 0.21, 0.27, 0.38, 0.46, 0.52, 0.66, 0.74, 0.86, 0.93])
+  across('valley', [0.08, 0.14, 0.21, 0.27, 0.46, 0.52, 0.66, 0.74, 0.93])
   across('rocky', [0.12, 0.34, 0.62, 0.8])
   across('summit', [0.2, 0.3, 0.5, 0.7, 0.85])
   across('loop', [0.55, 0.72])
@@ -363,4 +465,49 @@ function placeLogs(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ran
     logs.push({ x, z, y: sampleHeight(t, x, z) + radius * 0.5, yaw: rand() * Math.PI, length: randRange(rand, 3, 7), radius })
   }
   return logs
+}
+
+/** Loose stones and twigs (no collision) that dress the trails and the forest floor. */
+function placeDebris(t: TerrainData, rand: Rand, target: number, kind: 'pebble' | 'twig', accept?: (x: number, z: number) => boolean): GrassChunk[] {
+  const lim = WORLD.boundary - 4
+  const per = Math.ceil(WORLD.size / GRASS_CHUNK)
+  const buckets: number[][] = Array.from({ length: per * per }, () => [])
+  const m = new Matrix4()
+  const pos = new Vector3()
+  const scl = new Vector3()
+  const q = new Quaternion()
+  const e = new Euler()
+  let placed = 0
+  for (let trial = 0; trial < target * 30 && placed < target; trial++) {
+    const x = randRange(rand, -lim, lim)
+    const z = randRange(rand, -lim, lim)
+    const d = sampleField(t, t.roadDist, x, z)
+    const rocky = sampleField(t, t.splat, x, z, 4, 2)
+    if (kind === 'pebble') {
+      // thickest on and beside the trails and on bare rock
+      const p = Math.max(d < 2.5 ? 0.9 : 0, d < 7 ? 0.25 : 0, rocky * 0.35, 0.03)
+      if (rand() > p) continue
+    } else if (accept && !accept(x, z)) continue
+    if (sampleField(t, t.slope, x, z) > 0.9) continue
+    const s = kind === 'pebble' ? 0.035 + rand() * rand() * 0.16 : randRange(rand, 0.5, 1.5)
+    pos.set(x, sampleHeight(t, x, z) + (kind === 'pebble' ? s * 0.25 : 0.01), z)
+    e.set(kind === 'pebble' ? rand() * 6 : 0, rand() * 6.28, 0)
+    q.setFromEuler(e)
+    scl.set(s, s * (kind === 'pebble' ? 0.8 : 1), s)
+    m.compose(pos, q, scl)
+    const cx = Math.min(per - 1, Math.floor((x + WORLD.half) / GRASS_CHUNK))
+    const cz = Math.min(per - 1, Math.floor((z + WORLD.half) / GRASS_CHUNK))
+    const b = buckets[cz * per + cx]
+    for (let i = 0; i < 16; i++) b.push(m.elements[i])
+    placed++
+  }
+  const chunks: GrassChunk[] = []
+  buckets.forEach((b, i) => {
+    if (!b.length) return
+    chunks.push({
+      matrices: new Float32Array(b), count: b.length / 16, radius: GRASS_CHUNK * 0.75,
+      cx: -WORLD.half + ((i % per) + 0.5) * GRASS_CHUNK, cz: -WORLD.half + (Math.floor(i / per) + 0.5) * GRASS_CHUNK,
+    })
+  })
+  return chunks
 }

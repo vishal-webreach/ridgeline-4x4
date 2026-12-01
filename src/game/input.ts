@@ -12,6 +12,7 @@ export const driveInput = {
   inflate: false,
   winchIn: false,
   winchOut: false,
+  horn: false,
 }
 
 type DriveKey = keyof typeof driveInput
@@ -30,6 +31,7 @@ const DRIVE_KEYS: Record<string, DriveKey> = {
   KeyE: 'inflate',
   KeyV: 'winchIn',
   KeyB: 'winchOut',
+  KeyJ: 'horn',
 }
 
 function releaseAll() {
@@ -45,6 +47,12 @@ export function useKeyboardControls() {
       if (drive) {
         driveInput[drive] = true
         if (st.phase === 'playing') e.preventDefault()
+        return
+      }
+      // set speed of the auto throttle (key repeat allowed)
+      if (st.phase === 'playing' && (e.code === 'Equal' || e.code === 'NumpadAdd' || e.code === 'Minus' || e.code === 'NumpadSubtract')) {
+        st.setCruiseSpeed(st.cruiseSpeed + (e.code === 'Equal' || e.code === 'NumpadAdd' ? 1 : -1))
+        e.preventDefault()
         return
       }
       if (e.repeat) return
@@ -65,6 +73,7 @@ export function useKeyboardControls() {
         case 'KeyT': st.toggleTransmission(); break
         case 'KeyX': st.shiftUp(); break
         case 'KeyZ': st.shiftDown(); break
+        case 'KeyK': st.toggleCruise(); break
         default: return
       }
       e.preventDefault()

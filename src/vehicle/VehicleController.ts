@@ -8,7 +8,7 @@ import {
 } from './WheelPhysics'
 import { createWheelState, resetWheelState, type WheelState } from './wheelState'
 import { driveInput } from '../game/input'
-import { sessionRules, telemetry, touchInput, vehicleCommands, winch } from '../game/runtime'
+import { audioEvents, sessionRules, telemetry, touchInput, vehicleCommands, winch } from '../game/runtime'
 import { findAnchor } from './winchAnchors'
 import { useGameStore } from '../game/store'
 import { getWorld } from '../environment/worldState'
@@ -64,7 +64,10 @@ export class VehicleController {
   private prevVel = new Vector3()
   private hook = new Vector3()
   private winchScan = 0
+  private contactScan = 0
   private hasPrevVel = false
+  /** integral term of the auto throttle */
+  private cruiseI = 0
 
   constructor(rapier: RapierModule) {
     this.ray = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
@@ -111,8 +114,8 @@ export class VehicleController {
     const mass = body.mass()
 
     if (this.pos.y < -80) this.recover(world, body)
-    if (sessionRules.damage) this.updateDamage(dt)
-    else telemetry.damage = 0
+    this.updateImpacts(world, body, dt)
+    if (!sessionRules.damage) telemetry.damage = 0
 
     this.updateDriver(dt, playing, speed)
     this.updateSteering(dt, speed)
@@ -124,6 +127,13 @@ export class VehicleController {
       this.steeredForward(w.steerAngle, this.wheelFwd)
       castSuspension(world, this.ray, body, this.filterFlags, w, this.anchor, this.down, this.wheelFwd, dt)
       w.force = suspensionForce(w, dt)
+      if (w.grounded) {
+        const hit = (w.prevLength - w.length) / dt
+        if (hit > audioEvents.bump) {
+          audioEvents.bump = hit
+          audioEvents.bumpSide = w.cfg.left ? -1 : 1
+        }
+      }
     }
     this.applyAntiRoll(0, 1, VEHICLE.antiRoll.front)
     this.applyAntiRoll(2, 3, VEHICLE.antiRoll.rear)
@@ -249,7 +259,9 @@ export class VehicleController {
     // target slip ratio (peak tyre grip), then gives throttle back
     const TC = VEHICLE.tractionControl
     if (TC.enabled && this.throttle > 0.05 && gripping > 0) {
-      const err = slipRatio - TC.slipThreshold
+      // LOW range and mud need wheelspin to clear the tread, so traction control backs right off
+      const loose = lowRange ? 5 : 1 + 4 * telemetry.surface.mud
+      const err = slipRatio - TC.slipThreshold * loose
       const rate = err > 0 ? -Math.min(err, 1.5) * TC.dropRate : TC.recoverRate
       this.tcs = clamp(this.tcs + rate * dt, TC.minThrottle, 1)
     } else {
@@ -294,7 +306,7 @@ export class VehicleController {
       if (fwdKey) wantThrottle = fwdAmt
       if (backKey) {
         if (speed > 0.8) wantBrake = backAmt
-        else if (!fwdKey) dtn.selectDirection(true)
+        else if (!fwdKey && !useGameStore.getState().cruise) dtn.selectDirection(true)
       }
     } else {
       if (backKey) wantThrottle = backAmt
@@ -303,9 +315,35 @@ export class VehicleController {
         else if (!backKey) dtn.selectDirection(false)
       }
     }
+    // auto throttle: PI control of the speed along the selected gear direction.
+    // The pedals always win: gas adds to it, the brake suspends it while held.
+    const game = useGameStore.getState()
+    if (game.cruise && playing && dtn.gear !== 0) {
+      if (this.handbrake) this.cruiseI = 0
+      else if (dtn.manual || dtn.gear === -1 ? wantBrake > 0.05 : backKey) {
+        wantThrottle = 0
+        wantBrake = Math.max(wantBrake, backAmt)
+        this.cruiseI = 0
+      } else {
+        const err = game.cruiseSpeed / 3.6 - speed * (dtn.gear === -1 ? -1 : 1)
+        // low speeds need a firmer hand: a rock step can stop the truck dead
+        const kp = 0.28 + 0.5 / (1 + game.cruiseSpeed / 10)
+        const raw = err * kp + this.cruiseI
+        if (raw < 1 || err < 0) this.cruiseI = clamp(this.cruiseI + err * dt * 0.35, 0, 0.85)
+        wantThrottle = Math.max(wantThrottle, clamp(raw, 0, 1))
+        if (err < -0.4 && !fwdKey) {
+          wantThrottle = 0
+          wantBrake = Math.max(wantBrake, clamp((-err - 0.4) * 0.45, 0, 0.8))
+        }
+      }
+    } else this.cruiseI = 0
+
     // hill-hold: latches when (nearly) stopped with no throttle, releases on throttle
     if (wantThrottle > 0.05) this.holding = false
     else if (Math.abs(speed) < BR.holdSpeed) this.holding = true
+    // reeling the winch in releases the hold, otherwise the brakes would fight the cable
+    const reeling = winch.attached && playing && (driveInput.winchIn || touchInput.winchIn)
+    if (reeling) this.holding = false
     if (this.holding) wantBrake = Math.max(wantBrake, 1)
     // anti-rollback (automatic only): no throttle and moving against the selected gear direction
     const gearDir = dtn.gear === -1 ? -1 : 1
@@ -394,14 +432,28 @@ export class VehicleController {
    * (minus gravity). Driving forces change it by well under 1 m/s per step,
    * so only real crashes and hard landings exceed the threshold.
    */
-  private updateDamage(dt: number) {
+  private updateImpacts(world: RAPIER.World, body: RAPIER.RigidBody, dt: number) {
     const D = VEHICLE.damage
     if (this.hasPrevVel) {
       const dv = Math.hypot(this.vel.x - this.prevVel.x, this.vel.y - this.prevVel.y - this.gravity.y * dt, this.vel.z - this.prevVel.z)
-      if (dv > D.impactDv) telemetry.damage = Math.min(1, telemetry.damage + Math.min(0.25, (dv - D.impactDv) * D.perDv))
+      if (dv > audioEvents.crash) audioEvents.crash = dv
+      if (sessionRules.damage && dv > D.impactDv) telemetry.damage = Math.min(1, telemetry.damage + Math.min(0.25, (dv - D.impactDv) * D.perDv))
     }
     this.prevVel.copy(this.vel)
     this.hasPrevVel = true
+    // chassis dragging over something: scraping noise
+    if (++this.contactScan % 6 === 0) {
+      let touching = false
+      for (let i = 0; i < body.numColliders() && !touching; i++) {
+        const own = body.collider(i)
+        world.contactPairsWith(own, (other) => {
+          world.contactPair(own, other, (m) => {
+            for (let k = 0; k < m.numContacts() && !touching; k++) touching = m.contactDist(k) < 0.005
+          })
+        })
+      }
+      if (touching) audioEvents.scrape = Math.max(audioEvents.scrape, this.vel.length())
+    }
   }
 
   private applyAntiRoll(a: number, b: number, k: number) {
@@ -449,6 +501,20 @@ export class VehicleController {
     T.slip = slip
     T.tcsActive = this.tcs < 0.93
     T.wheelsGrounded = grounded
+    let fastest = 0
+    const mix = T.surface
+    mix.grass = mix.dirt = mix.rock = mix.mud = mix.wood = 0
+    for (const w of this.wheels) {
+      if (!w.grounded) continue
+      fastest = Math.max(fastest, Math.abs(w.omega) * VEHICLE.wheelRadius)
+      mix.grass += w.surfaceGrass / grounded
+      mix.dirt += w.surfaceDirt / grounded
+      mix.rock += w.surfaceRock / grounded
+      mix.mud += w.surfaceMud / grounded
+      mix.wood += w.surfaceWood / grounded
+    }
+    T.tyreSpeed = fastest
+    T.wheelspin = Math.abs(this.groupSpin) * VEHICLE.wheelRadius
     T.pitch = (Math.asin(clamp(this.fwd.y, -1, 1)) * 180) / Math.PI
     T.roll = (Math.asin(clamp(this.left.y, -1, 1)) * 180) / Math.PI
     T.flipped = this.flippedTime > 1.5

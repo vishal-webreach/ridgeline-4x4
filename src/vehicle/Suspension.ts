@@ -8,7 +8,7 @@ import { telemetry } from '../game/runtime'
 const S = VEHICLE.suspension
 
 const _origin = new Vector3()
-const _surface: SurfaceSample = { mu: 0.9, rolling: 0.015, mud: 0 }
+const _surface: SurfaceSample = { mu: 0.9, rolling: 0.015, mud: 0, grass: 0, dirt: 1, rock: 0, wood: 0 }
 
 /**
  * Casts a small fan of parallel rays along the tyre's footprint. Each ray hit
@@ -40,7 +40,8 @@ export function castSuspension(
     ray.dir.y = down.y
     ray.dir.z = down.z
     const hit = world.castRayAndGetNormal(ray, maxToi, true, filterFlags, undefined, undefined, body)
-    if (!hit) continue
+    // a ray that starts inside a trunk or tall boulder is beside the wheel, not under it
+    if (!hit || hit.timeOfImpact < 1e-3) continue
     const len = hit.timeOfImpact - Math.sqrt(R * R - s * s)
     if (len < best) {
       best = len
@@ -64,6 +65,10 @@ export function castSuspension(
     wheel.surfaceMu = _surface.mu
     wheel.surfaceRolling = _surface.rolling
     wheel.surfaceMud = _surface.mud
+    wheel.surfaceGrass = _surface.grass
+    wheel.surfaceDirt = _surface.dirt
+    wheel.surfaceRock = _surface.rock
+    wheel.surfaceWood = _surface.wood
   } else {
     // airborne: the spring extends the wheel back to full droop
     wheel.grounded = false

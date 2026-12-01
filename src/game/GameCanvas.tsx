@@ -1,6 +1,6 @@
 import { Suspense, useMemo } from 'react'
 import { Canvas } from '@react-three/fiber'
-import { ACESFilmicToneMapping } from 'three'
+import { CustomToneMapping } from 'three'
 import { useGameStore } from './store'
 import { getWorld } from '../environment/worldState'
 import { PhysicsWorld } from '../physics/PhysicsWorld'
@@ -14,6 +14,8 @@ import { AdaptiveResolution } from './AdaptiveResolution'
 import { PROFILES } from './quality'
 import { useRenderDpr } from './perf'
 import { FrameLimiter } from './FrameLimiter'
+import { PostFX } from '../render/PostFX'
+import { TyreTracks, WheelParticles } from '../vehicle/WheelFX'
 import { WinchVisual } from '../vehicle/WinchVisual'
 
 /**
@@ -45,11 +47,14 @@ export function GameCanvas() {
             <Vehicle key={truckId} profile={profile} />
             <StageManager />
             <WinchVisual />
+            <TyreTracks />
+            <WheelParticles count={profile.particles} />
             <CameraRig />
             <SceneReady />
           </PhysicsWorld>
         </Suspense>
         <AudioDriver />
+        {profile.post !== 'none' && <PostFX ultra={profile.post === 'full'} />}
       </>
     ),
     [phase, profile, truckId, world, fpsCap],
@@ -61,7 +66,7 @@ export function GameCanvas() {
     [profile, spawn],
   )
   const glProps = useMemo(
-    () => ({ antialias: profile.antialias, powerPreference: 'high-performance' as const, toneMapping: ACESFilmicToneMapping, stencil: false }),
+    () => ({ antialias: profile.antialias, powerPreference: 'high-performance' as const, toneMapping: CustomToneMapping, stencil: false }),
     [profile],
   )
 

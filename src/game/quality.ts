@@ -33,6 +33,12 @@ export interface QualityProfile {
   cameraFar: number
   fogNear: number
   fogFar: number
+  /** distance (m) within which trees use the detailed, branch-by-branch model */
+  treeLod: number
+  /** screen-space effects: bloom, ambient occlusion, vignette */
+  post: 'none' | 'bloom' | 'full'
+  /** dust / mud / exhaust particles */
+  particles: number
   /** PBR reflections from a baked sky cube map */
   envMap: boolean
   headlights: 1 | 2
@@ -43,26 +49,26 @@ export const PROFILES: Record<QualityTier, QualityProfile> = {
     tier: 'low', dprMin: 0.65, dprMax: 1, antialias: false,
     shadows: false, shadowMapSize: 512, shadowType: 'basic', cheapMaterials: true, shadowExtent: 25, rockShadows: false, treeShadows: false,
     trees: 1100, grass: 7000, grassDistance: 45, bushes: 250, textureSize: 256, terrainDetail: 0,
-    cameraFar: 480, fogNear: 70, fogFar: 430, envMap: false, headlights: 1,
+    cameraFar: 480, fogNear: 70, fogFar: 430, envMap: false, treeLod: 18, post: 'none', particles: 90, headlights: 1,
   },
   medium: {
-    tier: 'medium', dprMin: 0.6, dprMax: 1.25, antialias: false,
+    tier: 'medium', dprMin: 0.7, dprMax: 1.25, antialias: false,
     shadows: true, shadowMapSize: 1024, shadowType: 'basic', cheapMaterials: true, shadowExtent: 32, rockShadows: true, treeShadows: false,
     trees: 1900, grass: 22000, grassDistance: 70, bushes: 550, textureSize: 512, terrainDetail: 1,
-    cameraFar: 750, fogNear: 110, fogFar: 560, envMap: true, headlights: 2,
+    cameraFar: 750, fogNear: 110, fogFar: 560, envMap: true, treeLod: 38, post: 'none', particles: 160, headlights: 1,
   },
   high: {
-    tier: 'high', dprMin: 0.75, dprMax: 1.75, antialias: true,
+    tier: 'high', dprMin: 0.65, dprMax: 1.75, antialias: false,
     shadows: true, shadowMapSize: 2048, shadowType: 'pcf', cheapMaterials: false, shadowExtent: 50, rockShadows: true, treeShadows: true,
-    trees: 2600, grass: 50000, grassDistance: 105, bushes: 900, textureSize: 512, terrainDetail: 2,
-    cameraFar: 1400, fogNear: 140, fogFar: 640, envMap: true, headlights: 2,
+    trees: 2400, grass: 40000, grassDistance: 90, bushes: 900, textureSize: 512, terrainDetail: 2,
+    cameraFar: 1400, fogNear: 140, fogFar: 640, envMap: true, treeLod: 55, post: 'bloom', particles: 260, headlights: 2,
   },
   /** "Extreme": everything maxed – for strong desktop GPUs (never picked by Auto). */
   ultra: {
-    tier: 'ultra', dprMin: 1, dprMax: 2, antialias: true,
+    tier: 'ultra', dprMin: 1, dprMax: 2, antialias: false,
     shadows: true, shadowMapSize: 4096, shadowType: 'pcf', cheapMaterials: false, shadowExtent: 70, rockShadows: true, treeShadows: true,
     trees: 3600, grass: 90000, grassDistance: 150, bushes: 1400, textureSize: 1024, terrainDetail: 2,
-    cameraFar: 1800, fogNear: 180, fogFar: 900, envMap: true, headlights: 2,
+    cameraFar: 1800, fogNear: 180, fogFar: 900, envMap: true, treeLod: 140, post: 'full', particles: 400, headlights: 2,
   },
 }
 

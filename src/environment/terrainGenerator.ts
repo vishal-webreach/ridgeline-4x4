@@ -1,6 +1,6 @@
 import { CatmullRomCurve3, Vector3 } from 'three'
 import { SimplexNoise, fbm, ridged, smoothstep, clamp, lerp, type Rand } from './noise'
-import { WORLD, FEATURES, ROADS, type RoadDef } from './worldConfig'
+import { WORLD, FEATURES, ROADS, TRAIL_FEATURES, trailFeatureHeight, type RoadDef } from './worldConfig'
 
 export interface Road {
   def: RoadDef
@@ -42,6 +42,8 @@ export interface TerrainData {
   colors: Float32Array // tint per vertex
   roadDist: Float32Array // distance from nearest road edge (negative = on road)
   slope: Float32Array
+  /** per vertex: signed distance from the trail centre line (m), distance along it (m), track strength 0..1 */
+  road: Float32Array
 }
 
 // ---------------------------------------------------------------------------
@@ -136,8 +138,8 @@ export class TerrainShape {
     const n = this.n
     if (roughW > 0) {
       // trail surface: rolling bumps, ledges and washouts (wavelength ≥ 6 m so the 2 m grid resolves them)
-      const bumps = fbm(n, x * 0.14 + 41, z * 0.14 - 17, 2) * 0.42
-      const ledges = (ridged(n, x * 0.09 + 3, z * 0.09 - 8, 2) - 0.45) * 0.38
+      const bumps = fbm(n, x * 0.14 + 41, z * 0.14 - 17, 2) * 0.5
+      const ledges = (ridged(n, x * 0.09 + 3, z * 0.09 - 8, 2) - 0.45) * 0.46
       h += (bumps + ledges) * roughW
     }
     if (rockyW > 0) h += (fbm(n, x * 0.32, z * 0.32, 2) * 0.32 + 0.08) * rockyW
@@ -148,7 +150,7 @@ export class TerrainShape {
       h += fbm(n, x * 0.18 + 5, z * 0.18 + 9, 2) * 1.1 * m
     }
     const mud = mudZoneWeight(x, z)
-    if (mud > 0) h -= mud * 0.35 // bogs sit in a shallow, rutted dip
+    if (mud > 0) h -= mud * 0.5 // bogs sit in a shallow, rutted dip
     const W = FEATURES.whoops
     const wd = Math.hypot(x - W.x, z - W.z)
     if (wd < W.radius) {
@@ -256,6 +258,7 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
     colors: new Float32Array(count * 3),
     roadDist: new Float32Array(count).fill(1e6),
     slope: new Float32Array(count),
+    road: new Float32Array(count * 3),
   }
 
   const dirtCore = new Float32Array(count)
@@ -263,6 +266,11 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
   const roughCore = new Float32Array(count)
   const tmpDist = new Float32Array(count).fill(Infinity)
   const tmpH = new Float32Array(count)
+  const tmpLat = new Float32Array(count)
+  const tmpAlong = new Float32Array(count)
+  const featureRock = new Float32Array(count)
+  const featureH = new Float32Array(count)
+  const featureMud = new Float32Array(count)
   const touched: number[] = []
 
   // ----- carve roads one after another --------------------------------------
@@ -316,6 +324,8 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
           if (d < tmpDist[v]) {
             tmpDist[v] = d
             tmpH[v] = ha + (hb - ha) * u
+            tmpLat[v] = (bx - ax) * (z - az) - (bz - az) * (x - ax) >= 0 ? d : -d
+            tmpAlong[v] = (s + u) * road.spacing
           }
         }
       }
@@ -334,7 +344,22 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
       if (def.kind === 'dirt') dirtCore[v] = Math.max(dirtCore[v], core)
       else rockyCore[v] = Math.max(rockyCore[v], core)
       roughCore[v] = Math.max(roughCore[v], (1 - smoothstep(def.halfWidth, def.halfWidth + 2.5, d)) * def.roughness)
-      t.roadDist[v] = Math.min(t.roadDist[v], d - def.halfWidth)
+      if (d - def.halfWidth < t.roadDist[v]) {
+        t.road[v * 3] = clamp(tmpLat[v], -9, 9)
+        t.road[v * 3 + 1] = tmpAlong[v]
+        t.road[v * 3 + 2] = (1 - smoothstep(def.halfWidth + 0.5, def.halfWidth + 4, d)) * (def.id === 'loop' ? 0.75 : 1)
+        t.roadDist[v] = d - def.halfWidth
+      }
+      const frac = tmpAlong[v] / (road.spacing * n)
+      for (const f of TRAIL_FEATURES[def.id] ?? []) {
+        if (frac < f.from - 0.01 || frac > f.to + 0.01) continue
+        if (f.type === 'ledge' || f.type === 'rubble') featureRock[v] = Math.max(featureRock[v], core * 0.8)
+        const u = (frac - f.from) / (f.to - f.from)
+        const wide = 1 - smoothstep(def.halfWidth + 0.8, def.halfWidth + 4.5, d)
+        const dh = trailFeatureHeight(f.type, tmpAlong[v], tmpLat[v], u) * wide
+        if (dh !== 0) featureH[v] = dh
+        if (f.type === 'bog') featureMud[v] = Math.max(featureMud[v], (1 - smoothstep(def.halfWidth - 0.4, def.halfWidth + 1.6, d)) * clamp(Math.min(u, 1 - u) * 6, 0, 1))
+      }
       tmpDist[v] = Infinity
     }
     touched.length = 0
@@ -368,7 +393,7 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
     const z = -half + iz * cell
     for (let ix = 0; ix < row; ix++) {
       const v = iz * row + ix
-      H[v] = shape.post(-half + ix * cell, z, H[v], rockyCore[v], roughCore[v])
+      H[v] = shape.post(-half + ix * cell, z, H[v], rockyCore[v], roughCore[v]) + featureH[v]
     }
   }
 
@@ -417,13 +442,13 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
     const s = t.slope[v]
     let rock = smoothstep(0.62, 0.95, s)
     rock = Math.max(rock, smoothstep(62, 92, h) * 0.85)
-    rock = Math.max(rock, rockyCore[v] * 0.72)
+    rock = Math.max(rock, rockyCore[v] * 0.72, featureRock[v])
     const rgd = Math.hypot(x - RG.x, z - RG.z)
     rock = Math.max(rock, (1 - smoothstep(RG.radius * 0.5, RG.radius + 6, rgd)) * 0.45)
     let dirt = Math.min(1, dirtCore[v] + rockyCore[v] * 0.28 + shape.gullyMask(x, z) * 0.55)
     dirt = Math.max(dirt, smoothstep(0.5, 0.75, fbm(noise, x * 0.021 + 70, z * 0.021 - 30, 3)) * 0.55)
     dirt *= 1 - rock * 0.85
-    let mud = Math.max(mudZoneWeight(x, z), shape.gullyMask(x, z) * 0.7)
+    let mud = Math.max(mudZoneWeight(x, z), featureMud[v], shape.gullyMask(x, z) * 0.45)
     mud = Math.max(mud, smoothstep(0.66, 0.82, fbm(noise, x * 0.034 + 11, z * 0.034 - 7, 2)) * (1 - smoothstep(0.08, 0.25, s)) * 0.8)
     mud *= 1 - rock
     dirt *= 1 - mud
@@ -438,9 +463,9 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
     const dry = smoothstep(-0.25, 0.6, fbm(noise, x * 0.011 + 200, z * 0.011, 3))
     const forest = shape.forestDensity(x, z)
     const shade = (1 - forest * 0.16) * (0.96 + rand() * 0.08)
-    let r = lerp(0.95, 1.16, dry) * shade
-    let g = lerp(1.02, 1.03, dry) * shade
-    let b = lerp(0.95, 0.72, dry) * shade
+    let r = lerp(0.9, 1.12, dry) * shade
+    let g = lerp(0.98, 1.0, dry) * shade
+    let b = lerp(0.95, 0.8, dry) * shade
     const snow = smoothstep(96, 118, h) * (1 - smoothstep(1.1, 1.6, s))
     r = lerp(r, 1.9, snow)
     g = lerp(g, 1.95, snow)

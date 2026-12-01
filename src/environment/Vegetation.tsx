@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
-  Color, CylinderGeometry, DoubleSide, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, Object3D,
+  Color, CylinderGeometry, DoubleSide, FrontSide, InstancedBufferAttribute, InstancedMesh, MeshLambertMaterial, Object3D,
   Quaternion, Vector3, type Texture,
 } from 'three'
 import type { GrassChunk, LogInstance, PropInstance, TreeInstance } from './worldGen'
-import { createBushGeometry, createGrassTuftGeometry, createTreeGeometry } from './propGeometry'
+import { createGrassTuftGeometry, createPebbleGeometry, createTwigGeometry } from './propGeometry'
+import { TREE_SPECIES, createFernGeometry, getTreeGeometry, type TreeSpecies } from './treeGeometry'
 import { useStaticColliders } from '../physics/useStaticColliders'
 import { Surface } from './worldConfig'
 
-const TREE_CHUNK = 160
+const TREE_CHUNK = 80
 const dummy = new Object3D()
 const tmpColor = new Color()
 
@@ -38,15 +39,40 @@ function buildInstanced(
   return mesh
 }
 
+/** Foliage: soft volume normals on both faces + a gentle wind sway. */
+function foliageMaterial(time: { value: number }, sway: number) {
+  const mat = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vec3 ip = instanceMatrix[3].xyz;
+  float k = position.y * position.y * ${sway.toFixed(5)};
+  transformed.x += (sin(uTime * 1.1 + ip.x * 0.13 + ip.z * 0.09) + 0.4 * sin(uTime * 2.9 + ip.z + position.y)) * k;
+  transformed.z += sin(uTime * 0.9 + ip.z * 0.15 + position.x * 0.6) * k;
+#endif`,
+    )
+    // keep the hand-set normals on back faces instead of flipping them dark
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_begin>',
+      '#include <normal_fragment_begin>\nnormal = normalize( vNormal );',
+    )
+  }
+  mat.customProgramCacheKey = () => `foliage-${sway}`
+  return mat
+}
+
 /**
- * Instanced pine + broadleaf forest. Trunk and crown are one merged,
- * vertex-coloured geometry, grouped in 160 m chunks so the camera and the
- * shadow camera cull whole chunks. Trunks get physics colliders.
+ * Forest of conifers, broadleaf trees and dead snags. Instanced per 80 m chunk
+ * and species; each chunk swaps between a detailed and a simple geometry by
+ * distance. Trunks get physics colliders.
  */
-export function Trees({ trees, shadows }: { trees: TreeInstance[]; shadows: boolean }) {
+export function Trees({ trees, shadows, lodDistance }: { trees: TreeInstance[]; shadows: boolean; lodDistance: number }) {
+  const time = useRef({ value: 0 })
   const meshes = useMemo(() => {
-    const geos = [createTreeGeometry(0), createTreeGeometry(1)]
-    const mat = new MeshLambertMaterial({ vertexColors: true })
+    const mat = foliageMaterial(time.current, 0.0011)
     const chunks = new Map<string, TreeInstance[]>()
     for (const t of trees) {
       const key = `${Math.floor(t.x / TREE_CHUNK)},${Math.floor(t.z / TREE_CHUNK)}`
@@ -55,10 +81,14 @@ export function Trees({ trees, shadows }: { trees: TreeInstance[]; shadows: bool
       else chunks.set(key, [t])
     }
     const out: InstancedMesh[] = []
-    for (const list of chunks.values()) {
-      for (const species of [0, 1] as const) {
+    for (const [key, list] of chunks) {
+      const [cx, cz] = key.split(',').map((v) => (Number(v) + 0.5) * TREE_CHUNK)
+      for (const species of TREE_SPECIES) {
         const items = list.filter((t) => t.species === species)
-        if (items.length) out.push(buildInstanced(geos[species], mat, items, { cast: shadows, receive: true, tint: (i) => items[i].tint }))
+        if (!items.length) continue
+        const m = buildInstanced(getTreeGeometry(species, false), mat, items, { cast: shadows, receive: true, tint: (i) => items[i].tint })
+        m.userData = { cx, cz, species, near: false }
+        out.push(m)
       }
     }
     return out
@@ -66,10 +96,28 @@ export function Trees({ trees, shadows }: { trees: TreeInstance[]; shadows: bool
 
   useEffect(() => () => meshes.forEach((m) => m.dispose()), [meshes])
 
+  const frame = useRef(0)
+  useFrame(({ camera }, dt) => {
+    time.current.value += dt
+    if (frame.current++ % 10 !== 0) return
+    for (const m of meshes) {
+      const u = m.userData as { cx: number; cz: number; species: TreeSpecies; near: boolean }
+      // distance to the nearest edge of the chunk, with hysteresis against flicker
+      const dx = Math.max(0, Math.abs(camera.position.x - u.cx) - TREE_CHUNK / 2)
+      const dz = Math.max(0, Math.abs(camera.position.z - u.cz) - TREE_CHUNK / 2)
+      const d = Math.hypot(dx, dz)
+      const near = d < lodDistance * (u.near ? 1.12 : 1)
+      if (near !== u.near) {
+        u.near = near
+        m.geometry = getTreeGeometry(u.species, near, lodDistance >= 50)
+      }
+    }
+  })
+
   useStaticColliders(
     (rapier) =>
       trees.map((t) => {
-        const radius = (t.species === 0 ? 0.22 : 0.28) * t.scale
+        const radius = (t.species === 1 ? 0.28 : 0.23) * t.scale
         return {
           desc: rapier.ColliderDesc.cylinder(1.6 * t.scale, radius).setTranslation(t.x, t.y + 1.6 * t.scale, t.z).setFriction(0.6),
           surface: Surface.Wood,
@@ -87,11 +135,16 @@ export function Trees({ trees, shadows }: { trees: TreeInstance[]; shadows: bool
   )
 }
 
+/** Ferns and low shrubs. */
 export function Bushes({ bushes }: { bushes: PropInstance[] }) {
+  const time = useRef({ value: 0 })
   const mesh = useMemo(() => {
-    const mat = new MeshLambertMaterial({ vertexColors: true })
-    return buildInstanced(createBushGeometry(), mat, bushes, { cast: false, receive: true, tint: (i) => 0.8 + (i % 7) * 0.05 })
+    const mat = foliageMaterial(time.current, 0.05)
+    return buildInstanced(createFernGeometry(), mat, bushes, { cast: false, receive: true, tint: (i) => 0.8 + (i % 7) * 0.06 })
   }, [bushes])
+  useFrame((_, dt) => {
+    time.current.value += dt
+  })
   useEffect(() => () => mesh.dispose(), [mesh])
   return <primitive object={mesh} />
 }
@@ -141,15 +194,15 @@ export function Logs({ logs, bark, shadows }: { logs: LogInstance[]; bark: Textu
 }
 
 /**
- * Grass tufts in spatial chunks: whole chunks beyond the draw distance are
- * hidden, and tufts shrink smoothly to nothing as they approach it (no
- * popping). Wind sway is computed in the vertex shader.
+ * Small ground cover (grass, loose stones, twigs) in spatial chunks: whole
+ * chunks beyond the draw distance are hidden and instances shrink smoothly to
+ * nothing as they approach it, so nothing pops. Grass sways in the wind.
  */
-export function Grass({ chunks, drawDistance }: { chunks: GrassChunk[]; drawDistance: number }) {
+export function Scatter({ chunks, drawDistance, kind }: { chunks: GrassChunk[]; drawDistance: number; kind: 'grass' | 'pebble' | 'twig' }) {
   const uniforms = useRef({ uTime: { value: 0 }, uFade: { value: new Vector3(drawDistance * 0.6, drawDistance, 0) } })
   const { meshes, material } = useMemo(() => {
-    const geometry = createGrassTuftGeometry()
-    const material = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
+    const geometry = kind === 'grass' ? createGrassTuftGeometry() : kind === 'pebble' ? createPebbleGeometry() : createTwigGeometry()
+    const material = new MeshLambertMaterial({ vertexColors: true, side: kind === 'grass' ? DoubleSide : FrontSide, color: kind === 'grass' ? '#ffffff' : kind === 'pebble' ? '#8f877b' : '#5b4634' })
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = uniforms.current.uTime
       shader.uniforms.uFade = uniforms.current.uFade
@@ -162,12 +215,25 @@ export function Grass({ chunks, drawDistance }: { chunks: GrassChunk[]; drawDist
   vec3 ip = instanceMatrix[3].xyz;
   float fade = 1.0 - smoothstep(uFade.x, uFade.y, distance(ip.xz, cameraPosition.xz));
   transformed *= fade;
-  float sway = sin(uTime * 1.6 + ip.x * 0.21 + ip.z * 0.17) + 0.5 * sin(uTime * 2.7 + ip.x * 0.5);
+  ${kind === 'grass' ? `float sway = sin(uTime * 1.6 + ip.x * 0.21 + ip.z * 0.17) + 0.5 * sin(uTime * 2.7 + ip.x * 0.5);
   transformed.x += sway * 0.07 * position.y * fade;
-  transformed.z += sway * 0.04 * position.y * fade;
+  transformed.z += sway * 0.04 * position.y * fade;` : ''}
 #endif`,
         )
+      // large soft colour patches so fields never look uniform
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+#ifdef USE_INSTANCING
+  vec3 cp = instanceMatrix[3].xyz;
+  float patchN = sin(cp.x * 0.11) * sin(cp.z * 0.13 + 1.7) + 0.5 * sin(cp.x * 0.31 + cp.z * 0.27);
+  vColor.rgb *= ${kind === 'grass' ? 'mix(vec3(0.78, 0.92, 0.72), vec3(1.18, 1.04, 0.72), smoothstep(-0.8, 0.9, patchN))' : 'vec3(0.85 + 0.2 * fract(cp.x * 7.3 + cp.z * 3.1))'};
+#endif`,
+      )
+      if (kind === 'grass')
+        shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize( vNormal );')
     }
+    material.customProgramCacheKey = () => `scatter-${kind}`
     const meshes = chunks.map((c) => {
       const m = new InstancedMesh(geometry, material, c.count)
       m.instanceMatrix = new InstancedBufferAttribute(c.matrices, 16)
@@ -179,7 +245,7 @@ export function Grass({ chunks, drawDistance }: { chunks: GrassChunk[]; drawDist
       return m
     })
     return { meshes, material }
-  }, [chunks])
+  }, [chunks, kind])
 
   useEffect(
     () => () => {

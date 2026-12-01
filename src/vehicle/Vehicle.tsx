@@ -83,7 +83,7 @@ export function Vehicle({ profile }: { profile: QualityProfile }) {
           restitution={C.restitution}
         />
         <group ref={visualRef}>
-          <TruckModel spec={spec} headlightCount={profile.headlights} />
+          <TruckModel spec={spec} headlightCount={profile.headlights} rimLight={!profile.cheapMaterials} />
           <RunningGear controller={controller} />
         </group>
       </RigidBody>

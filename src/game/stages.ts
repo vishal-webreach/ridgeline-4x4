@@ -29,8 +29,8 @@ export const STAGES: StageDef[] = [
     id: 'basecamp',
     name: 'Base Camp Loop',
     region: 'Learn to drive',
-    description: 'Gentle dirt road out of camp. Get a feel for the throttle, brakes, 4WD and the gauges.',
-    difficulty: 'Easy',
+    description: 'The park road out of camp: moguls, ditches and a first rock field. Get a feel for 4WD, LOW range and the winch.',
+    difficulty: 'Medium',
     startHour: 10,
     route: [{ road: 'loop', from: [-112, -166], to: [190, 80], dir: 1 }],
     psi: 30,
@@ -42,7 +42,7 @@ export const STAGES: StageDef[] = [
     name: 'Valley Traverse',
     region: 'Whoops · mud bog · gully',
     description: 'Cross the valley north–south: twist the axles through the whoops, wade the mud bog and dip through the gully.',
-    difficulty: 'Medium',
+    difficulty: 'Hard',
     startHour: 7.2,
     route: [
       { road: 'loop', from: [-112, -166], to: [0, -182], dir: 1 },
@@ -58,7 +58,7 @@ export const STAGES: StageDef[] = [
     name: 'Boulder Run',
     region: 'Rock garden · hill climb',
     description: 'Pick a line through the rock garden, follow the rocky trail and finish on top of the steep hill. Low range recommended.',
-    difficulty: 'Hard',
+    difficulty: 'Extreme',
     startHour: 5.6,
     route: [
       { road: 'loop', from: [-205, -50], to: [-200, 70], dir: -1 },
@@ -104,7 +104,7 @@ export const STAGES: StageDef[] = [
     name: 'Forest Track',
     region: 'Roots · logs · mud · rain',
     description: 'A narrow, rutted track through the woods. Logs across the trail, stones everywhere and two mud holes. Winch out if you bog down.',
-    difficulty: 'Hard',
+    difficulty: 'Extreme',
     startHour: 15.5,
     route: [{ road: 'forest', from: [-204, -48], to: [-21, -110] }],
     psi: 12,
@@ -279,7 +279,7 @@ export function formatTime(seconds: number) {
   return `${m}:${s.toFixed(1).padStart(4, '0')}`
 }
 
-const BEST_KEY = 'ridgeline.best'
+const BEST_KEY = 'ridgeline.best2' // 2: trails were rebuilt harder, older times no longer compare
 
 export function loadBestTimes(): Record<string, number> {
   try {

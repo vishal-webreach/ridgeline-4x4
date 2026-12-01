@@ -1,5 +1,7 @@
 import { VEHICLE, BASE_TORQUE_CURVE } from './vehicleConfig'
 
+import type { EngineKind } from '../audio/synth'
+
 export type TruckId = 'ridgeback' | 'nomad' | 'bandit'
 
 export interface TruckSpec {
@@ -21,6 +23,7 @@ export interface TruckSpec {
   inertia: { x: number; y: number; z: number }
   com: { x: number; y: number; z: number }
   torqueScale: number
+  engineSound: EngineKind
   springStiffness: number
   restLength: number
   antiRoll: { front: number; rear: number }
@@ -48,6 +51,7 @@ export const TRUCKS: TruckSpec[] = [
     inertia: { x: 3300, y: 3700, z: 1050 },
     com: { x: 0, y: -0.05, z: 0.12 },
     torqueScale: 1,
+    engineSound: 'v8',
     springStiffness: 22000,
     restLength: 0.65,
     antiRoll: { front: 9000, rear: 6000 },
@@ -72,6 +76,7 @@ export const TRUCKS: TruckSpec[] = [
     inertia: { x: 3900, y: 4300, z: 1250 },
     com: { x: 0, y: -0.02, z: 0.08 },
     torqueScale: 1.15,
+    engineSound: 'i6d',
     springStiffness: 25000,
     restLength: 0.63,
     antiRoll: { front: 10000, rear: 7000 },
@@ -96,6 +101,7 @@ export const TRUCKS: TruckSpec[] = [
     inertia: { x: 2300, y: 2600, z: 900 },
     com: { x: 0, y: -0.06, z: 0.05 },
     torqueScale: 0.88,
+    engineSound: 'i4',
     springStiffness: 18500,
     restLength: 0.7,
     antiRoll: { front: 6500, rear: 4500 },
