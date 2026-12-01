@@ -2,8 +2,9 @@ import { useEffect, useRef, type PointerEvent as RPointerEvent } from 'react'
 import { touchInput } from '../game/runtime'
 import { useGameStore } from '../game/store'
 import { Icon } from '../ui/common'
+import { SteeringSlider, SteeringWheel, TiltSteering } from './TouchSteering'
 
-type Hold = 'left' | 'right' | 'gas' | 'brake' | 'hb' | 'down' | 'up' | 'win' | 'wout' | 'horn'
+type Hold = 'left' | 'right' | 'gas' | 'brake' | 'hb' | 'down' | 'up' | 'horn'
 
 /**
  * On-screen controls for phones and tablets. Every button tracks its own
@@ -14,6 +15,7 @@ export function TouchControls() {
   const fourWD = useGameStore((s) => s.fourWD)
   const lowRange = useGameStore((s) => s.lowRange)
   const manual = useGameStore((s) => s.transmission === 'manual')
+  const steerMode = useGameStore((s) => s.steerMode)
   const held = useRef(new Set<Hold>())
   // never leave a pedal stuck down when the controls disappear (pause, results)
   useEffect(() => () => {
@@ -23,14 +25,14 @@ export function TouchControls() {
 
   const sync = () => {
     const h = held.current
-    touchInput.steer = (h.has('left') ? 1 : 0) - (h.has('right') ? 1 : 0)
+    // wheel, slider and tilt write the steering themselves
+    const g = useGameStore.getState()
+    if (g.steerMode === 'buttons') touchInput.steer = ((h.has('left') ? 1 : 0) - (h.has('right') ? 1 : 0)) * Math.min(1, g.steerSens)
     touchInput.throttle = h.has('gas') ? 1 : 0
     touchInput.brake = h.has('brake') ? 1 : 0
     touchInput.handbrake = h.has('hb')
     touchInput.deflate = h.has('down')
     touchInput.inflate = h.has('up')
-    touchInput.winchIn = h.has('win')
-    touchInput.winchOut = h.has('wout')
     touchInput.horn = h.has('horn')
   }
 
@@ -66,8 +68,15 @@ export function TouchControls() {
   return (
     <div className="touch-ui">
       <div className="touch-steer">
-        <button className="tbtn steer" aria-label="Steer left" {...hold('left')}><Icon name="left" /></button>
-        <button className="tbtn steer" aria-label="Steer right" {...hold('right')}><Icon name="right" /></button>
+        {steerMode === 'buttons' && (
+          <>
+            <button className="tbtn steer" aria-label="Steer left" {...hold('left')}><Icon name="left" /></button>
+            <button className="tbtn steer" aria-label="Steer right" {...hold('right')}><Icon name="right" /></button>
+          </>
+        )}
+        {steerMode === 'wheel' && <SteeringWheel />}
+        {steerMode === 'slider' && <SteeringSlider />}
+        {steerMode === 'tilt' && <TiltSteering />}
       </div>
 
       <div className="touch-actions">
@@ -80,10 +89,8 @@ export function TouchControls() {
       </div>
 
       <div className="touch-winch">
-        <button className="tbtn small winch" {...tap(() => st().toggleWinch())}>WINCH</button>
-        <button className="tbtn small" aria-label="Reel winch in" {...hold('win')}>IN</button>
-        <button className="tbtn small" aria-label="Pay winch out" {...hold('wout')}>OUT</button>
-        <button className="tbtn small" aria-label="Horn" {...hold('horn')}>HORN</button>
+        <button className="tbtn small winch" {...tap(() => st().toggleWinch())}><Icon name="hook" /> WINCH</button>
+        <button className="tbtn small" aria-label="Horn" {...hold('horn')}><Icon name="horn" /></button>
       </div>
 
       {manual && (
@@ -95,8 +102,8 @@ export function TouchControls() {
 
       <div className="touch-pedals">
         <button className="tbtn hb" {...hold('hb')}>HB</button>
-        <button className="tbtn pedal brake" {...hold('brake')}>BRAKE</button>
-        <button className="tbtn pedal gas" {...hold('gas')}>GAS</button>
+        <button className="tbtn pedal brake" {...hold('brake')}><i /><span>BRAKE</span></button>
+        <button className="tbtn pedal gas" {...hold('gas')}><i /><span>GAS</span></button>
       </div>
     </div>
   )

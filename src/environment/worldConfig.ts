@@ -5,10 +5,10 @@
 
 export const WORLD = {
   seed: 1337,
-  size: 640, // metres, square
-  segments: 320, // 2 m terrain resolution
-  half: 320,
-  boundary: 296, // invisible walls keep the truck on the map
+  size: 800, // metres, square
+  segments: 400, // 2 m terrain resolution (must stay a multiple of the 40-cell render tile)
+  half: 400,
+  boundary: 376, // invisible walls keep the truck on the map
 }
 
 export type RoadKind = 'dirt' | 'rocky'
@@ -27,49 +27,55 @@ export interface RoadDef {
   roughness: number
   /** loose stones per 10 m of trail */
   rocks: number
+  /** sideways wandering so a trail never runs straight: amplitude and wavelength (m) */
+  meander?: { amp: number; wave: number }
   control: [number, number][]
 }
 
-/** Roads are carved into the terrain in this order. */
+/** Control points winding up a round mountain: from radius r0 to r1 over `turns` (negative = the other way). */
+function spiral(cx: number, cz: number, r0: number, r1: number, startDeg: number, turns: number, n: number): [number, number][] {
+  const out: [number, number][] = []
+  for (let i = 0; i <= n; i++) {
+    const u = i / n
+    const a = (startDeg * Math.PI) / 180 + turns * Math.PI * 2 * u
+    const r = r0 + (r1 - r0) * u
+    out.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r])
+  }
+  return out
+}
+
+/**
+ * Roads are carved into the terrain in this order. Only the short camp track
+ * is an ordinary road; everything else climbs, winds or crawls.
+ */
 export const ROADS: RoadDef[] = [
   {
-    id: 'loop',
-    kind: 'dirt',
-    closed: true,
-    halfWidth: 3.8,
-    shoulder: 5,
-    smoothWindow: 4,
-    maxGrade: 0.28,
-    roughness: 0.45,
-    rocks: 0.45,
-    control: [
-      [-170, -140], [-60, -185], [60, -175], [170, -150], [205, -40], [190, 80],
-      [130, 175], [0, 190], [-130, 170], [-200, 70], [-205, -50],
-    ],
-  },
-  {
-    id: 'valley',
+    // access track past base camp, linking the trail heads
+    id: 'camp',
     kind: 'dirt',
     closed: false,
-    halfWidth: 3.0,
+    halfWidth: 3.1,
     shoulder: 4,
     smoothWindow: 2,
-    maxGrade: 0.48,
-    roughness: 1.05,
-    rocks: 1.3,
-    control: [[0, -176], [-20, -112], [8, -30], [-30, 40], [40, 120], [12, 186]],
+    maxGrade: 0.34,
+    roughness: 0.75,
+    rocks: 0.7,
+    meander: { amp: 6, wave: 60 },
+    control: [[-204, -48], [-198, -95], [-168, -135], [-112, -166], [-60, -184], [0, -176]],
   },
   {
-    id: 'summit',
+    // over Razorback hill in the middle of the valley
+    id: 'valley',
     kind: 'dirt',
     closed: false,
     halfWidth: 2.9,
     shoulder: 4,
-    smoothWindow: 2,
-    maxGrade: 0.56,
-    roughness: 0.9,
-    rocks: 1.4,
-    control: [[128, 172], [140, 184], [185, 200], [215, 216], [186, 238], [228, 252]],
+    smoothWindow: 1,
+    maxGrade: 0.48,
+    roughness: 1.05,
+    rocks: 1.0,
+    meander: { amp: 9, wave: 62 },
+    control: [[0, -176], [-24, -116], [10, -40], [-12, 0], [-34, 45], [40, 120], [12, 186]],
   },
   {
     id: 'rocky',
@@ -77,10 +83,11 @@ export const ROADS: RoadDef[] = [
     closed: false,
     halfWidth: 2.6,
     shoulder: 3.5,
-    smoothWindow: 2,
-    maxGrade: 0.6,
-    roughness: 0.75,
+    smoothWindow: 1,
+    maxGrade: 0.52,
+    roughness: 0.8,
     rocks: 0,
+    meander: { amp: 7, wave: 56 },
     control: [[-198, 70], [-150, 78], [-100, 60], [-72, 15], [-35, -35], [15, -58], [65, -80]],
   },
   {
@@ -91,20 +98,141 @@ export const ROADS: RoadDef[] = [
     halfWidth: 2.3,
     shoulder: 2.5,
     smoothWindow: 1,
-    maxGrade: 0.62,
+    maxGrade: 0.54,
     roughness: 1.3,
-    rocks: 1.7,
+    rocks: 1.4,
     control: [
       [-204, -48], [-178, -20], [-160, 10], [-130, 0], [-125, -30], [-150, -55], [-140, -90], [-110, -100],
       [-92, -70], [-80, -35], [-58, -20], [-50, -50], [-62, -78], [-42, -95], [-21, -110],
     ],
+  },
+  {
+    // winds up Eagle Peak from the top of the rocky trail
+    id: 'eagle',
+    kind: 'rocky',
+    closed: false,
+    halfWidth: 2.7,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.47,
+    roughness: 0.7,
+    rocks: 0,
+    meander: { amp: 1.6, wave: 34 },
+    control: [[65, -80], [53, -52], [41, -22], ...spiral(80, 40, 56.6, 7, 212, -1, 16)],
+  },
+  {
+    // the long way up Thunder Mountain
+    id: 'thunder',
+    kind: 'dirt',
+    closed: false,
+    halfWidth: 2.7,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.46,
+    roughness: 0.9,
+    rocks: 1.0,
+    meander: { amp: 1.6, wave: 36 },
+    control: [[-198, 70], [-197, 92], [-188, 110], ...spiral(-120, 140, 58, 7, 198, -1.1, 18)],
+  },
+  {
+    // switchbacks into the north-east mountains
+    id: 'summit',
+    kind: 'dirt',
+    closed: false,
+    halfWidth: 2.8,
+    shoulder: 4,
+    smoothWindow: 1,
+    maxGrade: 0.5,
+    roughness: 0.9,
+    rocks: 1.1,
+    meander: { amp: 4, wave: 52 },
+    control: [[12, 186], [58, 198], [98, 176], [140, 184], [178, 214], [214, 236], [190, 268], [236, 284], [212, 314], [262, 326]],
+  },
+  {
+    // winds up Iron Mountain, right above base camp
+    id: 'skyline',
+    kind: 'rocky',
+    closed: false,
+    halfWidth: 2.6,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.5,
+    roughness: 0.75,
+    rocks: 0,
+    meander: { amp: 1.8, wave: 36 },
+    control: [[-160, -140], [-163, -155], ...spiral(-240, -190, 75, 7, 17, -1.2, 18)],
+  },
+  {
+    // short rough link between the forest and the rocky trail
+    id: 'west',
+    kind: 'rocky',
+    closed: false,
+    halfWidth: 2.6,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.5,
+    roughness: 1,
+    rocks: 0,
+    control: [[-204, -48], [-222, -20], [-210, 18], [-226, 48], [-198, 70]],
+  },
+  {
+    // Cedar Ridge: the long climb in the south-east
+    id: 'cedar',
+    kind: 'dirt',
+    closed: false,
+    halfWidth: 2.7,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.46,
+    roughness: 0.95,
+    rocks: 1.1,
+    meander: { amp: 2, wave: 38 },
+    control: [[0, -176], [46, -198], [96, -186], ...spiral(200, -150, 78, 7, 219.8, 1.25, 20)],
+  },
+  {
+    // Widow's Peak: the tallest mountain, reached from the ridge track
+    id: 'widow',
+    kind: 'rocky',
+    closed: false,
+    halfWidth: 2.6,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.48,
+    roughness: 0.85,
+    rocks: 0,
+    meander: { amp: 1.6, wave: 36 },
+    control: [[140, 184], [152, 174], ...spiral(230, 120, 76, 7, 148, 1.2, 18)],
+  },
+  {
+    // Old Baldy, behind Thunder Mountain
+    id: 'baldy',
+    kind: 'dirt',
+    closed: false,
+    halfWidth: 2.7,
+    shoulder: 3,
+    smoothWindow: 1,
+    maxGrade: 0.47,
+    roughness: 1,
+    rocks: 1.2,
+    meander: { amp: 1.8, wave: 38 },
+    control: [[-188, 110], [-200, 130], ...spiral(-205, 225, 75, 7, 262, -1.2, 18)],
   },
 ]
 
 /** Hand-placed driving challenges. */
 export const FEATURES = {
   /** Steep grassy hill (≈30–33° on the climb line) – beyond 2WD traction, needs 4WD to summit. */
-  hill: { x: 115, z: -72, height: 22, sigma: 26 },
+  hill: { x: 115, z: -72, height: 28, sigma: 29 },
+  /** Free-standing mountains that the climbing trails wind up. */
+  mountains: [
+    { x: -12, z: 0, height: 27, sigma: 30 }, // Razorback
+    { x: 80, z: 40, height: 72, sigma: 46 }, // Eagle Peak
+    { x: -120, z: 140, height: 62, sigma: 40 }, // Thunder Mountain
+    { x: 200, z: -150, height: 64, sigma: 46 }, // Cedar Ridge
+    { x: 230, z: 120, height: 80, sigma: 50 }, // Widow's Peak
+    { x: -205, z: 225, height: 72, sigma: 46 }, // Old Baldy
+    { x: -240, z: -190, height: 70, sigma: 46 }, // Iron Mountain
+  ],
   /** Boulder field the rocky trail runs through. */
   rockGarden: { x: -100, z: 60, radius: 38 },
   /** Alternating bumps that twist the chassis (axle articulation test). */
@@ -133,67 +261,125 @@ export const FEATURES = {
  *  ditch   – trenches cut straight across
  *  moguls  – tall, closely spaced humps
  *  bog     – deep mud hole
+ *  hump    – steep hills, one after another (still within the trail's maxGrade)
  */
-export type TrailFeatureType = 'ledge' | 'rubble' | 'twist' | 'camber' | 'ditch' | 'moguls' | 'bog'
+export type TrailFeatureType = 'ledge' | 'rubble' | 'twist' | 'camber' | 'ditch' | 'moguls' | 'bog' | 'hump'
 export interface TrailFeature {
   from: number
   to: number
   type: TrailFeatureType
 }
 export const TRAIL_FEATURES: Record<string, TrailFeature[]> = {
-  loop: [
-    { from: 0.06, to: 0.085, type: 'moguls' },
-    { from: 0.15, to: 0.18, type: 'twist' },
-    { from: 0.24, to: 0.25, type: 'ditch' },
-    { from: 0.31, to: 0.335, type: 'rubble' },
-    { from: 0.4, to: 0.43, type: 'camber' },
-    { from: 0.5, to: 0.525, type: 'moguls' },
-    { from: 0.62, to: 0.645, type: 'twist' },
-    { from: 0.71, to: 0.73, type: 'bog' },
-    { from: 0.82, to: 0.85, type: 'camber' },
+  camp: [
+    { from: 0.05, to: 0.2, type: 'hump' },
+    { from: 0.22, to: 0.29, type: 'twist' },
+    { from: 0.32, to: 0.37, type: 'ditch' },
+    { from: 0.4, to: 0.45, type: 'moguls' },
+    { from: 0.7, to: 0.77, type: 'rubble' },
+    { from: 0.79, to: 0.95, type: 'hump' },
   ],
   valley: [
-    { from: 0.08, to: 0.14, type: 'twist' },
-    { from: 0.17, to: 0.24, type: 'rubble' },
-    { from: 0.29, to: 0.34, type: 'ditch' },
-    { from: 0.37, to: 0.42, type: 'bog' },
-    { from: 0.48, to: 0.56, type: 'ledge' },
-    { from: 0.62, to: 0.71, type: 'rubble' },
-    { from: 0.74, to: 0.8, type: 'camber' },
+    { from: 0.03, to: 0.15, type: 'hump' },
+    { from: 0.16, to: 0.21, type: 'rubble' },
+    { from: 0.23, to: 0.28, type: 'twist' },
+    { from: 0.3, to: 0.35, type: 'bog' },
+    { from: 0.4, to: 0.47, type: 'ledge' },
+    { from: 0.52, to: 0.58, type: 'camber' },
+    { from: 0.62, to: 0.68, type: 'rubble' },
     // 0.8 – 0.87 is the gully
-    { from: 0.88, to: 0.93, type: 'ledge' },
-    { from: 0.945, to: 0.98, type: 'twist' },
-  ],
-  summit: [
-    { from: 0.12, to: 0.2, type: 'twist' },
-    { from: 0.24, to: 0.36, type: 'ledge' },
-    { from: 0.39, to: 0.46, type: 'camber' },
-    { from: 0.49, to: 0.61, type: 'rubble' },
-    { from: 0.64, to: 0.69, type: 'ditch' },
-    { from: 0.73, to: 0.85, type: 'ledge' },
-  ],
-  forest: [
-    { from: 0.04, to: 0.09, type: 'twist' },
-    { from: 0.11, to: 0.17, type: 'ledge' },
-    { from: 0.2, to: 0.24, type: 'bog' },
-    { from: 0.26, to: 0.3, type: 'ditch' },
-    { from: 0.32, to: 0.4, type: 'rubble' },
-    { from: 0.43, to: 0.49, type: 'moguls' },
-    { from: 0.52, to: 0.58, type: 'ledge' },
-    { from: 0.61, to: 0.66, type: 'camber' },
-    { from: 0.68, to: 0.71, type: 'bog' },
-    { from: 0.73, to: 0.8, type: 'rubble' },
-    { from: 0.83, to: 0.9, type: 'twist' },
+    { from: 0.89, to: 0.97, type: 'hump' },
   ],
   rocky: [
-    { from: 0.06, to: 0.19, type: 'rubble' },
-    { from: 0.22, to: 0.3, type: 'ledge' },
-    { from: 0.33, to: 0.39, type: 'twist' },
+    { from: 0.04, to: 0.14, type: 'hump' },
+    { from: 0.16, to: 0.22, type: 'rubble' },
+    { from: 0.24, to: 0.31, type: 'ledge' },
+    { from: 0.34, to: 0.4, type: 'twist' },
     { from: 0.42, to: 0.47, type: 'ditch' },
-    { from: 0.5, to: 0.62, type: 'rubble' },
-    { from: 0.65, to: 0.72, type: 'ledge' },
-    { from: 0.75, to: 0.81, type: 'camber' },
-    { from: 0.84, to: 0.94, type: 'rubble' },
+    { from: 0.5, to: 0.6, type: 'rubble' },
+    { from: 0.64, to: 0.71, type: 'ledge' },
+    { from: 0.74, to: 0.8, type: 'camber' },
+    { from: 0.83, to: 0.96, type: 'hump' },
+  ],
+  forest: [
+    { from: 0.03, to: 0.1, type: 'hump' },
+    { from: 0.12, to: 0.17, type: 'ledge' },
+    { from: 0.2, to: 0.24, type: 'bog' },
+    { from: 0.26, to: 0.3, type: 'ditch' },
+    { from: 0.33, to: 0.39, type: 'rubble' },
+    { from: 0.42, to: 0.5, type: 'hump' },
+    { from: 0.53, to: 0.58, type: 'ledge' },
+    { from: 0.61, to: 0.66, type: 'camber' },
+    { from: 0.68, to: 0.71, type: 'bog' },
+    { from: 0.74, to: 0.79, type: 'rubble' },
+    { from: 0.82, to: 0.94, type: 'hump' },
+  ],
+  eagle: [
+    { from: 0.08, to: 0.2, type: 'hump' },
+    { from: 0.24, to: 0.3, type: 'twist' },
+    { from: 0.36, to: 0.43, type: 'ledge' },
+    { from: 0.48, to: 0.54, type: 'camber' },
+    { from: 0.6, to: 0.67, type: 'rubble' },
+    { from: 0.74, to: 0.82, type: 'ledge' },
+  ],
+  thunder: [
+    { from: 0.06, to: 0.16, type: 'hump' },
+    { from: 0.2, to: 0.27, type: 'bog' },
+    { from: 0.32, to: 0.39, type: 'twist' },
+    { from: 0.45, to: 0.52, type: 'rubble' },
+    { from: 0.58, to: 0.64, type: 'camber' },
+    { from: 0.72, to: 0.8, type: 'ledge' },
+  ],
+  summit: [
+    { from: 0.05, to: 0.2, type: 'hump' },
+    { from: 0.24, to: 0.3, type: 'twist' },
+    { from: 0.36, to: 0.44, type: 'ledge' },
+    { from: 0.5, to: 0.55, type: 'camber' },
+    { from: 0.6, to: 0.67, type: 'rubble' },
+    { from: 0.76, to: 0.84, type: 'ledge' },
+  ],
+  west: [
+    { from: 0.1, to: 0.35, type: 'hump' },
+    { from: 0.4, to: 0.55, type: 'rubble' },
+    { from: 0.6, to: 0.72, type: 'twist' },
+    { from: 0.76, to: 0.9, type: 'ledge' },
+  ],
+  cedar: [
+    { from: 0.06, to: 0.2, type: 'hump' },
+    { from: 0.23, to: 0.28, type: 'twist' },
+    { from: 0.32, to: 0.37, type: 'ledge' },
+    { from: 0.41, to: 0.45, type: 'camber' },
+    { from: 0.49, to: 0.53, type: 'rubble' },
+    { from: 0.57, to: 0.67, type: 'hump' },
+    { from: 0.7, to: 0.74, type: 'ledge' },
+    { from: 0.78, to: 0.82, type: 'twist' },
+  ],
+  widow: [
+    { from: 0.06, to: 0.2, type: 'hump' },
+    { from: 0.23, to: 0.28, type: 'twist' },
+    { from: 0.32, to: 0.37, type: 'ledge' },
+    { from: 0.41, to: 0.45, type: 'camber' },
+    { from: 0.49, to: 0.53, type: 'rubble' },
+    { from: 0.57, to: 0.67, type: 'hump' },
+    { from: 0.7, to: 0.74, type: 'ledge' },
+    { from: 0.78, to: 0.82, type: 'twist' },
+  ],
+  baldy: [
+    { from: 0.06, to: 0.2, type: 'hump' },
+    { from: 0.23, to: 0.28, type: 'bog' },
+    { from: 0.32, to: 0.37, type: 'ledge' },
+    { from: 0.41, to: 0.45, type: 'camber' },
+    { from: 0.49, to: 0.53, type: 'rubble' },
+    { from: 0.57, to: 0.67, type: 'hump' },
+    { from: 0.7, to: 0.74, type: 'ledge' },
+    { from: 0.78, to: 0.82, type: 'twist' },
+  ],
+  skyline: [
+    { from: 0.08, to: 0.15, type: 'twist' },
+    { from: 0.22, to: 0.29, type: 'ledge' },
+    { from: 0.36, to: 0.42, type: 'camber' },
+    { from: 0.48, to: 0.55, type: 'rubble' },
+    { from: 0.62, to: 0.69, type: 'ledge' },
+    { from: 0.78, to: 0.84, type: 'twist' },
   ],
 }
 

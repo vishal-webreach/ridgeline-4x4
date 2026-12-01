@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useRapier } from '@react-three/rapier'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
-import { useGameStore } from '../game/store'
+import { useGameStore, type CameraMode } from '../game/store'
+import { bodyDims, getTruck, type TruckSpec } from '../vehicle/trucks'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { getWorld } from '../environment/worldState'
 import { sampleHeight } from '../environment/terrainGenerator'
@@ -15,7 +16,30 @@ const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const dampAngle = (a: number, b: number, lambda: number, dt: number) => a + wrapAngle(b - a) * (1 - Math.exp(-lambda * dt))
 
 const CHASE = { pitch: 0.3, distance: 9.5, minDist: 4, maxDist: 26, height: 1.4 }
-const HOOD_OFFSET = new Vector3(0, 1.62, 0.98)
+
+/** Third-person views: extra yaw, base pitch, distance factor. */
+const FOLLOW: Partial<Record<CameraMode, { yaw: number; pitch: number; dist: number }>> = {
+  chase: { yaw: 0, pitch: CHASE.pitch, dist: 1 },
+  far: { yaw: 0, pitch: 0.34, dist: 1.75 },
+  side: { yaw: Math.PI / 2, pitch: 0.16, dist: 0.9 },
+  top: { yaw: 0, pitch: 1.32, dist: 1.8 },
+  orbit: { yaw: 0, pitch: CHASE.pitch, dist: 1 },
+}
+
+/** Cameras bolted to the truck: position, yaw (0 = forward), downward pitch, fov. */
+function mountFor(mode: CameraMode, t: TruckSpec): { x: number; y: number; z: number; yaw: number; pitch: number; fov: number } | null {
+  const d = bodyDims(t)
+  switch (mode) {
+    case 'hood': return { x: 0, y: 1.62, z: 0.98, yaw: 0, pitch: -0.07, fov: 72 }
+    case 'roof': return { x: 0, y: 2.25, z: d.windshieldBase - 0.75, yaw: 0, pitch: 0.16, fov: 70 }
+    case 'bumper': return { x: 0, y: 0.62, z: d.front + 0.42, yaw: 0, pitch: 0.04, fov: 78 }
+    case 'wheel': return { x: t.track / 2 + 0.85, y: 0.5, z: t.frontAxle - 2.1, yaw: -0.2, pitch: 0.1, fov: 66 }
+    case 'rear': return { x: 0, y: 1.0, z: d.rear - 0.45, yaw: Math.PI, pitch: 0.14, fov: 76 }
+    default: return null
+  }
+}
+const Y_AXIS = new Vector3(0, 1, 0)
+const X_AXIS = new Vector3(1, 0, 0)
 
 /**
  * Third-person camera: smoothly follows the truck's heading, mouse drag
@@ -27,6 +51,8 @@ export function CameraRig() {
   const gl = useThree((s) => s.gl)
   const { world, rapier } = useRapier()
   const mode = useGameStore((s) => s.cameraMode)
+  const truckId = useGameStore((s) => s.truckId)
+  const mount = useMemo(() => mountFor(mode, getTruck(truckId)), [mode, truckId])
   const foliage = useMemo(() => new FoliageIndex(getWorld().trees), [])
 
   const st = useRef({
@@ -164,18 +190,18 @@ export function CameraRig() {
     s.heading = dampAngle(s.heading, heading, 3.2, dt)
     const now = performance.now() / 1000
 
-    if (mode === 'hood') {
-      camera.position.copy(HOOD_OFFSET).applyQuaternion(v.quat).add(v.target)
+    if (mount) {
+      camera.position.set(mount.x, mount.y, mount.z).applyQuaternion(v.quat).add(v.target)
       // camera looks down -Z; the truck faces +Z
-      v.tmpQ.setFromAxisAngle(new Vector3(0, 1, 0), Math.PI + s.userYaw)
+      v.tmpQ.setFromAxisAngle(Y_AXIS, Math.PI + mount.yaw + s.userYaw)
       camera.quaternion.copy(v.quat).multiply(v.tmpQ)
-      v.tmpQ.setFromAxisAngle(new Vector3(1, 0, 0), 0.07 - s.userPitch * 0.6)
+      v.tmpQ.setFromAxisAngle(X_AXIS, -mount.pitch - s.userPitch * 0.6)
       camera.quaternion.multiply(v.tmpQ)
       if (!s.dragging && now - s.lastInput > 1.5) {
         s.userYaw = damp(s.userYaw, 0, 3, dt)
         s.userPitch = damp(s.userPitch, 0, 3, dt)
       }
-      camera.fov = damp(camera.fov, 72, 4, dt)
+      camera.fov = damp(camera.fov, mount.fov, 4, dt)
       camera.near = 0.05
       camera.updateProjectionMatrix()
       return
@@ -215,21 +241,23 @@ export function CameraRig() {
     }
 
     // chase / orbit
-    if (mode === 'chase' && !s.dragging && now - s.lastInput > 1.6) {
+    const view = FOLLOW[mode] ?? FOLLOW.chase!
+    if (mode !== 'orbit' && !s.dragging && now - s.lastInput > 1.6) {
       s.userYaw = damp(s.userYaw, 0, 1.8, dt)
       s.userPitch = damp(s.userPitch, 0, 1.2, dt)
     }
-    const yaw = mode === 'orbit' ? s.orbitYaw : s.heading + Math.PI + s.userYaw
-    const pitch = clamp(CHASE.pitch + s.userPitch, -0.15, 1.35)
+    const yaw = mode === 'orbit' ? s.orbitYaw : s.heading + Math.PI + view.yaw + s.userYaw
+    const pitch = clamp(view.pitch + s.userPitch, -0.15, 1.45)
     v.dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
 
     // collision avoidance: pull the camera in front of anything between it and the truck
-    let allowed = s.distance
+    const wanted = s.distance * view.dist
+    let allowed = wanted
     v.ray.origin = { x: v.look.x, y: v.look.y, z: v.look.z }
     v.ray.dir = { x: v.dir.x, y: v.dir.y, z: v.dir.z }
-    const hit = world.castRay(v.ray, s.distance + 0.5, true, rapier.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, body ?? undefined)
+    const hit = world.castRay(v.ray, wanted + 0.5, true, rapier.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, body ?? undefined)
     if (hit) allowed = Math.max(2.2, hit.timeOfImpact - 0.45)
-    allowed = Math.min(allowed, Math.max(1.6, foliage.clip(v.look, v.dir, s.distance) - 0.4))
+    allowed = Math.min(allowed, Math.max(1.6, foliage.clip(v.look, v.dir, wanted) - 0.4))
     s.smoothDist = allowed < s.smoothDist ? damp(s.smoothDist, allowed, 25, dt) : damp(s.smoothDist, allowed, 2.5, dt)
 
     // tall (portrait) screens: pull back a little so the truck and the trail ahead fit

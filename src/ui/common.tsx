@@ -38,9 +38,10 @@ export function toggleFullscreen() {
 
 export const fullscreenSupported = () => !!(document.documentElement.requestFullscreen || (document.documentElement as unknown as { webkitRequestFullscreen?: unknown }).webkitRequestFullscreen)
 
-type IconName =
+export type IconName =
   | 'pause' | 'camera' | 'light' | 'help' | 'sound' | 'mute' | 'recover' | 'fullscreen' | 'wrench' | 'fuel'
   | 'sun' | 'moon' | 'flag' | 'timer' | 'arrow' | 'left' | 'right' | 'minus' | 'plus' | 'drive'
+  | 'star' | 'lock' | 'unlock' | 'play' | 'map' | 'gear' | 'home' | 'close' | 'check' | 'wheel' | 'horn' | 'hook' | 'spring'
 
 const PATHS: Record<IconName, string> = {
   pause: 'M7 5h3v14H7zM14 5h3v14h-3z',
@@ -63,6 +64,19 @@ const PATHS: Record<IconName, string> = {
   minus: 'M5 12h14',
   plus: 'M12 5v14M5 12h14',
   drive: 'M3 12h18M7 7h10M7 17h10',
+  star: 'M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.8 6.4 20l1.3-6.2L3 9.5l6.3-.7z',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3M12 14.5v2.5',
+  unlock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 016.8-1.2M12 14.5v2.5',
+  play: 'M7 4.5l12 7.5-12 7.5z',
+  map: 'M3 6l6-2.5 6 2.5 6-2.5V18l-6 2.5L9 18l-6 2.5zM9 3.5V18M15 6v14.5',
+  gear: 'M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1',
+  home: 'M3 11.5L12 4l9 7.5M5.5 10v10h13V10M10 20v-5.5h4V20',
+  close: 'M5.5 5.5l13 13M18.5 5.5l-13 13',
+  check: 'M4.5 12.5l5 5 10-11',
+  wheel: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM12 3v6.5M4.2 16.5l5.6-3.2M19.8 16.5l-5.6-3.2',
+  horn: 'M3 10v4h3l8 4V6l-8 4zM17.5 9a4 4 0 010 6M20 6.5a8 8 0 010 11',
+  spring: 'M7 4h10M7 20h10M8 6.5l8 2.5-8 2.5 8 2.5-8 2.5',
+  hook: 'M12 3v8M12 11a5 5 0 105 5h-3M10 3h4',
 }
 
 export function Icon({ name, size = '1em', filled = false }: { name: IconName; size?: string; filled?: boolean }) {

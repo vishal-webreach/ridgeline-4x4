@@ -4,23 +4,35 @@ import { getWorld, hasWorld, setCurrentWorld } from '../environment/worldState'
 import { lighting, sessionRules, stageRuntime, telemetry, vehicleCommands, winch, type WeatherType } from './runtime'
 import { engineAudio } from '../audio/EngineAudio'
 import { resolveTier, isTouchDevice, type QualitySetting, type QualityTier } from './quality'
-import { ROAM_STARTS, STAGES, buildRoute, getStage, loadBestTimes, makeCheckpoints, roamStartPlacement, saveBestTime } from './stages'
+import {
+  ROAM_STARTS, STAGES, buildRoute, currentLevel, getStage, goalLabel, goalMet, isUnlocked, loadBestTimes, loadProgress, makeCheckpoints,
+  roamStartPlacement, saveBestTime, saveStars,
+} from './stages'
 import { setWeather } from './weather'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { applyTruck, getTruck, type TruckId } from '../vehicle/trucks'
 import { VEHICLE } from '../vehicle/vehicleConfig'
 
 export type Phase = 'menu' | 'select' | 'loading' | 'playing' | 'paused' | 'results'
-export type CameraMode = 'chase' | 'hood' | 'orbit' | 'cinematic'
-export const CAMERA_MODES: CameraMode[] = ['chase', 'hood', 'orbit', 'cinematic']
+export type CameraMode = 'chase' | 'far' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
+export const CAMERA_MODES: CameraMode[] = ['chase', 'far', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic']
 export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Chase cam',
+  far: 'Chase far',
   hood: 'Hood cam',
+  roof: 'Roof cam',
+  bumper: 'Bumper cam',
+  wheel: 'Wheel cam',
+  rear: 'Rear view',
+  side: 'Side cam',
+  top: 'Top down',
   orbit: 'Free orbit',
   cinematic: 'Cinematic',
 }
 export type TouchSetting = 'auto' | 'on' | 'off'
 export type Transmission = 'auto' | 'manual'
+/** how phones and tablets steer */
+export type SteerMode = 'buttons' | 'wheel' | 'slider' | 'tilt'
 /** 0 = follow the display refresh rate (V-Sync) */
 export const FPS_CAPS = [0, 30, 45, 60, 90, 120] as const
 export type FpsCap = (typeof FPS_CAPS)[number]
@@ -59,6 +71,11 @@ export interface StageResult {
   best: number
   newBest: boolean
   damage: number
+  /** 1 for finishing + 1 per mission goal */
+  stars: number
+  goals: { label: string; done: boolean }[]
+  /** name of the level this run opened, if any */
+  unlocked: string | null
 }
 
 interface GameState {
@@ -81,7 +98,11 @@ interface GameState {
   truckId: TruckId
   result: StageResult | null
   bestTimes: Record<string, number>
+  /** best stars per finished level */
+  progress: Record<string, number>
   transmission: Transmission
+  steerMode: SteerMode
+  steerSens: number
   /** auto throttle holds cruiseSpeed (km/h) */
   cruise: boolean
   cruiseSpeed: number
@@ -104,7 +125,11 @@ interface GameState {
   shiftDown: () => void
   /** manual lever position: -1 = R, 0 = N, 1..5 (manual) or 1 = D (auto) */
   setGear: (gear: number) => void
+  /** start / cancel choosing an anchor, or release the cable */
   toggleWinch: () => void
+  setWinchEnd: (end: 'front' | 'rear') => void
+  cycleWinch: (d: 1 | -1) => void
+  hookWinch: () => void
   setTruck: (id: TruckId) => void
   openSelect: () => void
   startStage: () => Promise<void>
@@ -117,6 +142,9 @@ interface GameState {
   togglePause: () => void
   toMainMenu: () => void
   cycleCamera: () => void
+  setCamera: (mode: CameraMode) => void
+  setSteerMode: (m: SteerMode) => void
+  setSteerSens: (v: number) => void
   toggle4WD: () => void
   toggleLowRange: () => void
   toggleMute: () => void
@@ -135,7 +163,7 @@ const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<{
       quality: QualitySetting; touch: TouchSetting; muted: boolean; truck: TruckId
-      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; cruiseSpeed: number
+      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; cruiseSpeed: number; steerMode: SteerMode; steerSens: number
     }>
   } catch {
     return {}
@@ -146,6 +174,7 @@ const persist = (s: GameState) => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       quality: s.qualitySetting, touch: s.touchSetting, muted: s.muted, truck: s.truckId,
       transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom, cruiseSpeed: s.cruiseSpeed,
+      steerMode: s.steerMode, steerSens: s.steerSens,
     }))
   } catch {
     // ignore
@@ -165,11 +194,13 @@ function prepareStage(stageId: string, custom: CustomRoam) {
   sessionRules.infiniteFuel = isCustom && custom.infiniteFuel
   sessionRules.damage = !isCustom || custom.damage
   winch.attached = false
-  winch.candidate = null
+  winch.selecting = false
+  winch.selected = null
+  winch.targets = []
   telemetry.damage = 0
   telemetry.tirePressure = VEHICLE.tirePressure.default
   Object.assign(stageRuntime, {
-    active: !!route, running: !!route, finished: false, elapsed: 0, next: 0, progressIndex: 0,
+    active: !!route, running: !!route, finished: false, elapsed: 0, recoveries: 0, winchUses: 0, next: 0, progressIndex: 0,
     total: route?.total ?? 0, distanceToGo: route?.total ?? 0,
     pts: route?.pts ?? new Float32Array(0), cum: route?.cum ?? new Float32Array(0),
     checkpoints: route ? makeCheckpoints(route, world.terrain) : [],
@@ -205,12 +236,15 @@ export const useGameStore = create<GameState>()((set, get) => ({
   muted: saved.muted ?? false,
   showHelp: false,
   toast: null,
-  stageId: STAGES[0].id,
+  stageId: currentLevel(loadProgress()).id,
   truckId: saved.truck ?? 'ridgeback',
   result: null,
   bestTimes: loadBestTimes(),
+  progress: loadProgress(),
   stageKey: 0,
   transmission: saved.transmission ?? 'auto',
+  steerMode: saved.steerMode ?? 'buttons',
+  steerSens: saved.steerSens ?? 1,
   cruise: false,
   cruiseSpeed: Math.min(CRUISE_MAX, Math.max(CRUISE_MIN, saved.cruiseSpeed ?? 12)),
   fpsCap: saved.fpsCap ?? 0,
@@ -271,15 +305,35 @@ export const useGameStore = create<GameState>()((set, get) => ({
     if (winch.attached) {
       winch.attached = false
       get().showToast('Winch released')
-    } else if (winch.candidate) {
-      const a = winch.candidate
-      winch.anchor = { x: a.x, y: a.y, z: a.z, kind: a.kind }
-      winch.length = a.dist
-      winch.attached = true
-      get().showToast(`Winch hooked to ${a.kind === 'tree' ? 'a tree' : 'a boulder'} · ${Math.round(a.dist)} m – hold V to reel in`, 'good')
-    } else {
-      get().showToast('No tree or boulder in reach ahead (max 35 m)', 'warn')
+      return
     }
+    winch.selecting = !winch.selecting
+    winch.selected = null
+    winch.targets = []
+    if (winch.selecting) get().showToast(isTouchDevice() ? 'Tap a marker to choose an anchor' : 'Click a marker, or use [ and ]')
+  },
+  setWinchEnd: (end) => {
+    if (winch.attached || winch.end === end) return
+    winch.end = end
+    winch.selected = null
+    winch.targets = []
+  },
+  cycleWinch: (d) => {
+    const list = winch.targets
+    if (!winch.selecting || !list.length) return
+    const sel = winch.selected
+    const i = sel ? list.findIndex((t) => t.x === sel.x && t.z === sel.z) : d > 0 ? -1 : 0
+    winch.selected = list[(i + d + list.length) % list.length]
+  },
+  hookWinch: () => {
+    const a = winch.selected
+    if (winch.attached || !a) return
+    winch.anchor = { x: a.x, y: a.y, z: a.z, kind: a.kind }
+    winch.length = a.dist
+    winch.attached = true
+    winch.selecting = false
+    stageRuntime.winchUses++
+    get().showToast(`${winch.end === 'front' ? 'Front' : 'Rear'} winch hooked to ${a.kind === 'tree' ? 'a tree' : 'a boulder'} · ${Math.round(a.dist)} m`, 'good')
   },
   setTruck: (truckId) => {
     set({ truckId })
@@ -297,6 +351,10 @@ export const useGameStore = create<GameState>()((set, get) => ({
   startStage: async () => {
     const st = get()
     if (st.phase !== 'select') return
+    if (!isUnlocked(getStage(st.stageId), st.progress)) {
+      get().showToast('Finish the previous level to unlock this one', 'warn')
+      return
+    }
     engineAudio.start(getTruck(st.truckId).engineSound) // must happen inside the tap / click gesture
     engineAudio.setMuted(st.muted)
     applyTruck(getTruck(st.truckId))
@@ -335,10 +393,21 @@ export const useGameStore = create<GameState>()((set, get) => ({
     const { stageId } = get()
     const newBest = saveBestTime(stageId, time)
     const bestTimes = loadBestTimes()
+    const stage = getStage(stageId)
+    const state = { elapsed: time, total: stageRuntime.total, damage: telemetry.damage, recoveries: stageRuntime.recoveries, winchUses: stageRuntime.winchUses }
+    const goals = (stage.mission?.goals ?? []).map((g) => ({ label: goalLabel(g, stageRuntime.total), done: goalMet(g, state) }))
+    const stars = 1 + goals.filter((g) => g.done).length
+    const next = STAGES.find((s) => stage.level !== undefined && s.level === stage.level + 1)
+    const wasOpen = next ? isUnlocked(next, get().progress) : true
+    const progress = stage.level !== undefined ? saveStars(stageId, stars) : get().progress
     set({
       phase: 'results',
       bestTimes,
-      result: { stageId, time, best: bestTimes[stageId] ?? time, newBest, damage: telemetry.damage },
+      progress,
+      result: {
+        stageId, time, best: bestTimes[stageId] ?? time, newBest, damage: telemetry.damage, stars, goals,
+        unlocked: next && !wasOpen ? next.name : null,
+      },
     })
   },
 
@@ -350,7 +419,12 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   nextStage: () => {
     const i = STAGES.findIndex((s) => s.id === get().stageId)
-    const next = STAGES[(i + 1) % STAGES.length]
+    const next = STAGES[i + 1]
+    // after the last level (or if the next one is somehow locked) go to the level list
+    if (!next || next.level === undefined || !isUnlocked(next, get().progress)) {
+      get().openSelect()
+      return
+    }
     set({ stageId: next.id })
     get().retryStage()
   },
@@ -374,9 +448,28 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   cycleCamera: () => {
     const i = CAMERA_MODES.indexOf(get().cameraMode)
-    const next = CAMERA_MODES[(i + 1) % CAMERA_MODES.length]
-    set({ cameraMode: next })
-    get().showToast(CAMERA_LABELS[next])
+    get().setCamera(CAMERA_MODES[(i + 1) % CAMERA_MODES.length])
+  },
+  setCamera: (cameraMode) => {
+    set({ cameraMode })
+    get().showToast(CAMERA_LABELS[cameraMode])
+  },
+  setSteerMode: (steerMode) => {
+    set({ steerMode })
+    persist(get())
+    // iOS only allows motion sensors after asking from a tap
+    if (steerMode === 'tilt') {
+      const D = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> } | undefined
+      void D?.requestPermission?.()
+        .then((r) => {
+          if (r !== 'granted') get().showToast('Motion access denied – tilt steering will not work', 'warn')
+        })
+        .catch(() => undefined)
+    }
+  },
+  setSteerSens: (steerSens) => {
+    set({ steerSens })
+    persist(get())
   },
 
   toggle4WD: () => {
@@ -425,6 +518,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   recoverVehicle: () => {
     vehicleCommands.recover = true
+    if (stageRuntime.running) stageRuntime.recoveries++
     set({ cruise: false })
     get().resume()
     get().showToast('Vehicle recovered')

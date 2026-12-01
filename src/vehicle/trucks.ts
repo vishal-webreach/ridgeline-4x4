@@ -1,6 +1,7 @@
 import { VEHICLE, BASE_TORQUE_CURVE } from './vehicleConfig'
 
 import type { EngineKind } from '../audio/synth'
+import { useSuspension } from './suspensionSettings'
 
 export type TruckId = 'ridgeback' | 'nomad' | 'bandit'
 
@@ -121,6 +122,27 @@ export function bodyDims(t: TruckSpec) {
   return { front, rear, windshieldBase, cabBack, length: front - rear, mid: (front + rear) / 2 }
 }
 
+let activeTruck: TruckSpec | null = null
+
+/** Springs, dampers and anti-roll bars of a truck with the player's setup on top. */
+function applySuspension(t: TruckSpec) {
+  const V = VEHICLE
+  const u = useSuspension.getState()
+  const k = t.springStiffness * u.stiffness
+  V.suspension.stiffness = k
+  V.suspension.restLength = Math.max(0.45, t.restLength + u.height / 100)
+  // damping follows the spring so every truck keeps a similar damping ratio
+  const critical = 2 * Math.sqrt(k * (t.mass / 4))
+  V.suspension.bumpDamping = critical * 0.5 * u.damping
+  V.suspension.reboundDamping = critical * 0.78 * u.damping
+  V.antiRoll = { front: t.antiRoll.front * u.antiRoll, rear: t.antiRoll.rear * u.antiRoll }
+}
+
+// changing the setup acts on the truck being driven right away
+useSuspension.subscribe(() => {
+  if (activeTruck) applySuspension(activeTruck)
+})
+
 /** Copies a truck's values into the live VEHICLE config used by the simulation. */
 export function applyTruck(t: TruckSpec) {
   const V = VEHICLE
@@ -138,14 +160,9 @@ export function applyTruck(t: TruckSpec) {
   ]
   V.wheelBase = t.frontAxle - t.rearAxle
   V.trackWidth = t.track
-  V.suspension.stiffness = t.springStiffness
-  V.suspension.restLength = t.restLength
-  // damping follows the spring so every truck keeps a similar damping ratio
-  const corner = t.mass / 4
-  const critical = 2 * Math.sqrt(t.springStiffness * corner)
-  V.suspension.bumpDamping = critical * 0.36
-  V.suspension.reboundDamping = critical * 0.5
-  V.antiRoll = { ...t.antiRoll }
   V.winch.point = { x: 0, y: 0.32, z: bodyDims(t).front + 0.3 }
+  V.winch.rear = { x: 0, y: 0.32, z: bodyDims(t).rear - 0.3 }
+  activeTruck = t
+  applySuspension(t)
   V.engine.torqueCurve = BASE_TORQUE_CURVE.map(([rpm, nm]) => [rpm, nm * t.torqueScale] as [number, number])
 }

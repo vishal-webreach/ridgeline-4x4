@@ -1,42 +1,44 @@
 import { useEffect, useState } from 'react'
 import { useGameStore } from '../game/store'
-import { MenuBackdrop } from './MainMenu'
+import { getStage } from '../game/stages'
+import { Logo, MenuBackdrop } from './art'
 
 const TIPS = [
   'LOW range multiplies torque by 2.72 and holds the gear on descents.',
-  '2WD drives only the rear wheels – steep grass will spin them.',
-  'Stop under the fuel station canopy at base camp to refuel.',
-  'Stuck or on your side? Press R to recover in place.',
-  'Drag the mouse to look around the truck; scroll to zoom.',
-  'The whoops section near the valley trail twists the axles – watch the suspension.',
+  'Air down to 8–14 psi for rocks and mud: far more grip, a little more drag.',
+  'Build the throttle slowly. Wheelspin digs holes, momentum clears them.',
+  'Stuck? Pick a tree or boulder for the front or rear winch and reel in.',
+  'On side slopes, steer downhill if you feel the truck start to slide or tip.',
+  'Stop at the base-camp fuel station to refuel and repair.',
+  'Auto throttle holds a crawl speed for you – you only have to steer.',
 ]
 
 export function LoadingScreen() {
   const progress = useGameStore((s) => s.loadingProgress)
   const label = useGameStore((s) => s.loadingLabel)
-  const [tip, setTip] = useState(0)
+  const stage = getStage(useGameStore((s) => s.stageId))
+  const [tip, setTip] = useState(() => Math.floor(Math.random() * TIPS.length))
 
   useEffect(() => {
-    const id = setInterval(() => setTip((t) => (t + 1) % TIPS.length), 3500)
+    const id = setInterval(() => setTip((t) => (t + 1) % TIPS.length), 4000)
     return () => clearInterval(id)
   }, [])
 
+  const pct = Math.round(progress * 100)
   return (
-    <div className="screen loading-screen">
+    <div className="screen loading">
       <MenuBackdrop />
-      <div className="loading-card">
-        <div className="brand small">
-          <div className="brand-mark">4×4</div>
-          <h2>RIDGELINE</h2>
-        </div>
-        <div className="progress">
-          <div className="progress-bar" style={{ width: `${Math.round(progress * 100)}%` }} />
-        </div>
-        <div className="loading-row">
-          <span>{label}</span>
-          <span>{Math.round(progress * 100)}%</span>
-        </div>
-        <p className="loading-tip">{TIPS[tip]}</p>
+      <div className="home-shade strong" />
+      <div className="loading-top"><Logo small /></div>
+      <div className="loading-main">
+        <small>{stage.level !== undefined ? `LEVEL ${stage.level}` : 'FREE DRIVING'}</small>
+        <h1>{stage.name}</h1>
+        <p>{stage.mission?.brief ?? stage.description}</p>
+      </div>
+      <div className="loading-foot">
+        <div className="loading-tip" key={tip}><b>TIP</b> {TIPS[tip]}</div>
+        <div className="loading-row"><span>{label}</span><b>{pct}%</b></div>
+        <div className="progress"><div className="progress-bar" style={{ width: `${pct}%` }} /></div>
       </div>
     </div>
   )

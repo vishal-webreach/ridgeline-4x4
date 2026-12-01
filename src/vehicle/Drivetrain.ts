@@ -49,6 +49,7 @@ export class Drivetrain {
     this.shiftTimer = 0
     this.cooldown = 0
     this.shifting = false
+    this.engineTorque = 0
     if (fullTank) this.fuel = F.capacity
   }
 
@@ -115,7 +116,9 @@ export class Drivetrain {
    */
   update(dt: number, throttleIn: number, wheelOmega: number, groundOmega: number, lowRange: boolean): number {
     const outOfFuel = this.fuel <= 0
-    const throttle = outOfFuel ? 0 : throttleIn
+    // speed governor: fades the throttle out over the last 10 km/h
+    const kmh = Math.abs(groundOmega) * VEHICLE.wheelRadius * 3.6
+    const throttle = outOfFuel ? 0 : throttleIn * clamp((T.topSpeedKmh - kmh) / 10, 0, 1)
     const dir = this.gear === -1 ? -1 : 1
     const ratio = this.ratio(this.gear, lowRange)
 
@@ -135,7 +138,9 @@ export class Drivetrain {
     if (this.rpm >= E.limiterRpm) torque = 0
     if (this.gear === -1 && this.rpm >= T.reverseLimiterRpm) torque = 0
     if (this.shifting) torque *= 0.15
-    this.engineTorque = torque
+    // torque builds up gradually and drops away quickly
+    this.engineTorque += (torque - this.engineTorque) * (1 - Math.exp(-dt * (torque > this.engineTorque ? E.torqueRise : 14)))
+    torque = this.engineTorque
     this.load = throttle
 
     let wheelTorque = torque * multiplication * ratio * T.efficiency * dir

@@ -10,7 +10,7 @@ export function AudioDriver() {
   const lastCp = useRef(0)
   useFrame((_, dt) => {
     const s = useGameStore.getState()
-    engineAudio.update(Math.min(dt, 0.1), s.phase === 'playing', s.lowRange, s.cameraMode === 'hood')
+    engineAudio.update(Math.min(dt, 0.1), s.phase === 'playing', s.lowRange, s.cameraMode === 'hood' || s.cameraMode === 'roof')
     // thunder follows each lightning flash after a short delay
     if (weather.flash > 0.9 && lastFlash.current <= 0.9) engineAudio.thunder(0.4 + Math.random() * 1.6)
     lastFlash.current = weather.flash

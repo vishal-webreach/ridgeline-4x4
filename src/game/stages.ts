@@ -8,6 +8,19 @@ type RouteSegment =
   | { road: string; from: [number, number]; to: [number, number]; dir?: 1 | -1 }
   | { points: [number, number][] }
 
+/** Mission goals. Finishing the level earns one star, each goal one more. */
+export type MissionGoal =
+  | { kind: 'time'; /** average speed needed (m/s) – the par time follows from the route length */ pace: number }
+  | { kind: 'damage'; /** 0..1 */ max: number }
+  | { kind: 'recover'; max: number }
+  | { kind: 'winch'; max: number }
+
+export interface Mission {
+  title: string
+  brief: string
+  goals: [MissionGoal, MissionGoal]
+}
+
 export interface StageDef {
   id: string
   name: string
@@ -22,112 +35,115 @@ export interface StageDef {
   psi: number
   tags: string[]
   weather: WeatherType
+  /** campaign position (1 = first); free modes have none */
+  level?: number
+  mission?: Mission
 }
 
 export const STAGES: StageDef[] = [
   {
-    id: 'basecamp',
-    name: 'Base Camp Loop',
-    region: 'Learn to drive',
-    description: 'The park road out of camp: moguls, ditches and a first rock field. Get a feel for 4WD, LOW range and the winch.',
-    difficulty: 'Medium',
-    startHour: 10,
-    route: [{ road: 'loop', from: [-112, -166], to: [190, 80], dir: 1 }],
-    psi: 30,
-    tags: ['Tutorial', 'Dirt road'],
-    weather: 'clear',
+    id: 'basecamp', level: 1, name: 'First Climb', region: 'Camp track · Razorback hill',
+    description: 'Out past base camp, then straight over Razorback hill and through the gully on the far side.',
+    difficulty: 'Medium', startHour: 10, psi: 20, weather: 'clear', tags: ['Hills', 'Ditches'],
+    route: [{ road: 'camp', from: [-204, -48], to: [0, -176] }, { road: 'valley', from: [0, -176], to: [12, 186] }],
+    mission: { title: 'First delivery', brief: 'Bring the supplies over Razorback to the north gate. Learn LOW range and tyre pressure on the way.', goals: [{ kind: 'time', pace: 1.8 }, { kind: 'damage', max: 0.5 }] },
   },
   {
-    id: 'valley',
-    name: 'Valley Traverse',
-    region: 'Whoops · mud bog · gully',
-    description: 'Cross the valley north–south: twist the axles through the whoops, wade the mud bog and dip through the gully.',
-    difficulty: 'Hard',
-    startHour: 7.2,
-    route: [
-      { road: 'loop', from: [-112, -166], to: [0, -182], dir: 1 },
-      { road: 'valley', from: [0, -176], to: [12, 186] },
-      { road: 'loop', from: [5, 190], to: [-130, 170], dir: 1 },
-    ],
-    psi: 16,
-    tags: ['Mud', 'Articulation', 'Rain'],
-    weather: 'rain',
+    id: 'valley', level: 2, name: 'Cedar Ridge', region: 'Razorback · long mountain climb',
+    description: 'Back over Razorback in the rain, then the long spiral up Cedar Ridge.',
+    difficulty: 'Hard', startHour: 7.2, psi: 16, weather: 'rain', tags: ['Mountain', 'Mud', 'Rain'],
+    route: [{ road: 'valley', from: [12, 186], to: [0, -176] }, { road: 'cedar', from: [0, -176], to: [204.5, -155.4] }],
+    mission: { title: 'Fire lookout', brief: 'The lookout on Cedar Ridge is out of water. Get up there before noon.', goals: [{ kind: 'time', pace: 1.6 }, { kind: 'damage', max: 0.6 }] },
   },
   {
-    id: 'boulder',
-    name: 'Boulder Run',
-    region: 'Rock garden · hill climb',
-    description: 'Pick a line through the rock garden, follow the rocky trail and finish on top of the steep hill. Low range recommended.',
-    difficulty: 'Extreme',
-    startHour: 5.6,
-    route: [
-      { road: 'loop', from: [-205, -50], to: [-200, 70], dir: -1 },
-      { road: 'rocky', from: [-198, 70], to: [65, -80] },
-      { points: [[65, -80], [80, -76], [96, -73], [112, -72]] },
-    ],
-    psi: 14,
-    tags: ['Rocks', 'Hill climb', 'Dawn fog'],
-    weather: 'fog',
+    id: 'thunder', level: 3, name: 'Thunder Mountain', region: 'Hilltop · rocky trail · mountain climb',
+    description: 'Down from the hilltop, along the whole rocky trail and up a free-standing mountain that leans steeper as you climb.',
+    difficulty: 'Hard', startHour: 14, psi: 14, weather: 'clear', tags: ['Mountain', 'Rocks', 'Steep'],
+    route: [{ points: [[112, -72], [96, -73], [80, -76], [65, -80]] }, { road: 'rocky', from: [65, -80], to: [-198, 70] }, { road: 'thunder', from: [-198, 70], to: [-126.7, 142.2] }],
+    mission: { title: 'Plant the flag', brief: 'Carry the flag from the hilltop to the summit of Thunder Mountain.', goals: [{ kind: 'recover', max: 1 }, { kind: 'time', pace: 1.5 }] },
   },
   {
-    id: 'ridge',
-    name: 'Ridge Summit',
-    region: 'Switchbacks · cliff cuttings',
-    description: 'Climb the switchbacks to the ridge-top flag as the sun goes down. Narrow, steep and unforgiving.',
-    difficulty: 'Hard',
-    startHour: 17.4,
-    route: [
-      { road: 'loop', from: [170, -150], to: [130, 175], dir: 1 },
-      { road: 'summit', from: [128, 172], to: [228, 252] },
-    ],
-    psi: 18,
-    tags: ['Steep', 'Dusk'],
-    weather: 'clear',
+    id: 'forest', level: 4, name: 'Forest Crawl', region: 'Roots · logs · mud · Razorback',
+    description: 'The full forest track, logs and mud holes and all, then over Razorback to the north gate.',
+    difficulty: 'Hard', startHour: 15.5, psi: 12, weather: 'rain', tags: ['Logs', 'Mud', 'Rain'],
+    route: [{ road: 'forest', from: [-204, -48], to: [-21, -110] }, { road: 'valley', from: [-24, -116], to: [12, 186] }],
+    mission: { title: 'Find the hikers', brief: 'Two hikers are stranded beyond the forest. Pick them up and get them to the north gate, gently.', goals: [{ kind: 'damage', max: 0.65 }, { kind: 'time', pace: 1.4 }] },
   },
   {
-    id: 'nightcrawl',
-    name: 'Night Crawl',
-    region: 'Rocky trail in the dark',
-    description: 'The rocky trail backwards, by headlight. Slow is smooth, smooth is fast.',
-    difficulty: 'Extreme',
-    startHour: 21.5,
-    route: [
-      { road: 'rocky', from: [65, -80], to: [-198, 70] },
-      { road: 'loop', from: [-200, 70], to: [-130, 170], dir: -1 },
-    ],
-    psi: 12,
-    tags: ['Night', 'Rocks', 'Fog'],
-    weather: 'fog',
+    id: 'boulder', level: 5, name: 'Boulder Run', region: 'Mountain descent · rock garden · hill climb',
+    description: 'Crawl down from Thunder Mountain, through the rock garden and finish on top of the steep hill.',
+    difficulty: 'Extreme', startHour: 5.6, psi: 12, weather: 'fog', tags: ['Descent', 'Rocks', 'Dawn fog'],
+    route: [{ road: 'thunder', from: [-126.7, 142.2], to: [-198, 70] }, { road: 'rocky', from: [-198, 70], to: [65, -80] }, { points: [[65, -80], [80, -76], [96, -73], [112, -72]] }],
+    mission: { title: 'Glass cargo', brief: 'Fragile survey equipment on board. Every hit counts: slow is smooth, smooth is fast.', goals: [{ kind: 'damage', max: 0.45 }, { kind: 'recover', max: 2 }] },
   },
   {
-    id: 'forest',
-    name: 'Forest Track',
-    region: 'Roots · logs · mud · rain',
-    description: 'A narrow, rutted track through the woods. Logs across the trail, stones everywhere and two mud holes. Winch out if you bog down.',
-    difficulty: 'Extreme',
-    startHour: 15.5,
-    route: [{ road: 'forest', from: [-204, -48], to: [-21, -110] }],
-    psi: 12,
-    tags: ['Logs', 'Mud', 'Rain'],
-    weather: 'rain',
+    id: 'eagle', level: 6, name: 'Eagle Peak', region: 'West link · rocky trail · spiral ledge road',
+    description: 'Across the rocks, then a ledge road wound right around Eagle Peak with rock steps to the top.',
+    difficulty: 'Extreme', startHour: 9, psi: 12, weather: 'clear', tags: ['Mountain', 'Ledges'],
+    route: [{ road: 'west', from: [-204, -48], to: [-198, 70] }, { road: 'rocky', from: [-198, 70], to: [65, -80] }, { road: 'eagle', from: [65, -80], to: [74.1, 36.3] }],
+    mission: { title: 'Radio mast', brief: 'Carry the new radio mast to the summit of Eagle Peak.', goals: [{ kind: 'time', pace: 1.3 }, { kind: 'damage', max: 0.6 }] },
   },
   {
-    id: 'storm',
-    name: 'Midnight Storm',
-    region: 'Forest track at night, in a thunderstorm',
-    description: 'The forest track backwards at midnight in a lightning storm. Headlights on, tyres down, winch ready.',
-    difficulty: 'Extreme',
-    startHour: 23.5,
-    route: [{ road: 'forest', from: [-21, -110], to: [-204, -48] }],
-    psi: 10,
-    tags: ['Night', 'Storm', 'Mud'],
-    weather: 'storm',
+    id: 'ridge', level: 7, name: 'Ridge Summit', region: 'Razorback · switchbacks · cliff cuttings',
+    description: 'Over Razorback and up the long switchbacks to the ridge-top flag as the sun goes down.',
+    difficulty: 'Extreme', startHour: 16.8, psi: 14, weather: 'clear', tags: ['Steep', 'Dusk'],
+    route: [{ road: 'valley', from: [0, -176], to: [12, 186] }, { road: 'summit', from: [12, 186], to: [262, 326] }],
+    mission: { title: 'Beat the sunset', brief: 'Reach the ridge flag while there is still light.', goals: [{ kind: 'time', pace: 1.6 }, { kind: 'recover', max: 2 }] },
+  },
+  {
+    id: 'nightcrawl', level: 8, name: 'Night Descent', region: 'Eagle Peak to the forest, in the dark',
+    description: 'All the way down Eagle Peak and back along the rocky trail, by headlight, in fog.',
+    difficulty: 'Extreme', startHour: 21.5, psi: 12, weather: 'fog', tags: ['Night', 'Descent', 'Rocks'],
+    route: [{ road: 'eagle', from: [74.1, 36.3], to: [65, -80] }, { road: 'rocky', from: [65, -80], to: [-198, 70] }, { road: 'west', from: [-198, 70], to: [-204, -48] }],
+    mission: { title: 'Lights out', brief: 'Bring the truck down off the peak and home with nothing but headlights.', goals: [{ kind: 'damage', max: 0.6 }, { kind: 'time', pace: 1.3 }] },
+  },
+  {
+    id: 'baldy', level: 9, name: 'Old Baldy', region: 'Rocky trail · north-west mountain',
+    description: 'The rocky trail in reverse, past Thunder Mountain and up the mud and rock of Old Baldy.',
+    difficulty: 'Extreme', startHour: 11, psi: 12, weather: 'rain', tags: ['Mountain', 'Mud'],
+    route: [{ road: 'rocky', from: [65, -80], to: [-198, 70] }, { road: 'thunder', from: [-198, 70], to: [-188, 110] }, { road: 'baldy', from: [-188, 110], to: [-211.9, 223.8] }],
+    mission: { title: 'Weather station', brief: 'Repair the station on Old Baldy. The rain is only getting worse.', goals: [{ kind: 'recover', max: 2 }, { kind: 'time', pace: 1.3 }] },
+  },
+  {
+    id: 'skyline', level: 10, name: 'Iron Mountain', region: 'Razorback · camp · mountain climb',
+    description: 'Down from Razorback, past camp and up the narrow shelf that circles Iron Mountain.',
+    difficulty: 'Extreme', startHour: 6.2, psi: 10, weather: 'clear', tags: ['Mountain', 'Steep', 'Dawn'],
+    route: [{ road: 'valley', from: [-12, 0], to: [0, -176] }, { road: 'camp', from: [0, -176], to: [-160, -140] }, { road: 'skyline', from: [-160, -140], to: [-236, -195.7] }],
+    mission: { title: 'Top of the world', brief: 'Be on top of Iron Mountain for the sunrise.', goals: [{ kind: 'recover', max: 1 }, { kind: 'damage', max: 0.6 }] },
+  },
+  {
+    id: 'cedardown', level: 11, name: 'Long Way Down', region: 'Cedar Ridge descent · Razorback',
+    description: 'From the top of Cedar Ridge all the way down, then up and over Razorback once more.',
+    difficulty: 'Extreme', startHour: 18.2, psi: 12, weather: 'fog', tags: ['Descent', 'Hills', 'Dusk'],
+    route: [{ road: 'cedar', from: [204.5, -155.4], to: [0, -176] }, { road: 'valley', from: [0, -176], to: [12, 186] }],
+    mission: { title: 'No brakes to spare', brief: 'Use LOW range and engine braking. The truck has to arrive in one piece.', goals: [{ kind: 'damage', max: 0.55 }, { kind: 'recover', max: 1 }] },
+  },
+  {
+    id: 'storm', level: 12, name: 'Midnight Storm', region: 'Forest · west link · Old Baldy at night',
+    description: 'The forest track backwards at midnight in a thunderstorm, then up Old Baldy. Tyres down, winch ready.',
+    difficulty: 'Extreme', startHour: 23.5, psi: 10, weather: 'storm', tags: ['Night', 'Storm', 'Mountain'],
+    route: [{ road: 'forest', from: [-21, -110], to: [-204, -48] }, { road: 'west', from: [-204, -48], to: [-198, 70] }, { road: 'thunder', from: [-198, 70], to: [-188, 110] }, { road: 'baldy', from: [-188, 110], to: [-211.9, 223.8] }],
+    mission: { title: 'Storm rescue', brief: 'A truck is stuck near the top of Old Baldy. Get through, however you can.', goals: [{ kind: 'recover', max: 2 }, { kind: 'winch', max: 4 }] },
+  },
+  {
+    id: 'widow', level: 13, name: "Widow's Peak", region: 'Razorback · ridge track · tallest mountain',
+    description: 'Over Razorback, along the ridge track and up the tallest mountain in the park.',
+    difficulty: 'Extreme', startHour: 8, psi: 10, weather: 'clear', tags: ['Mountain', 'Long', 'Ledges'],
+    route: [{ road: 'valley', from: [0, -176], to: [12, 186] }, { road: 'summit', from: [12, 186], to: [140, 184] }, { road: 'widow', from: [140, 184], to: [224.6, 115.5] }],
+    mission: { title: 'The tall one', brief: "Nobody has driven Widow's Peak without a recovery. Be the first.", goals: [{ kind: 'recover', max: 0 }, { kind: 'time', pace: 1.3 }] },
+  },
+  {
+    id: 'traverse', level: 14, name: 'Grand Traverse', region: 'Forest · Razorback · Ridge Summit',
+    description: 'Everything in one drive: the whole forest, over Razorback, through the gully and up every switchback.',
+    difficulty: 'Extreme', startHour: 12, psi: 12, weather: 'rain', tags: ['Longest', 'Hills', 'Mountain'],
+    route: [{ road: 'forest', from: [-204, -48], to: [-21, -110] }, { road: 'valley', from: [-24, -116], to: [12, 186] }, { road: 'summit', from: [12, 186], to: [262, 326] }],
+    mission: { title: 'The full crossing', brief: 'Prove you own the valley. One truck, one run, bottom to top.', goals: [{ kind: 'time', pace: 1.4 }, { kind: 'damage', max: 0.75 }] },
   },
   {
     id: 'free',
     name: 'Free Roam',
     region: 'Whole valley',
-    description: 'No clock, no checkpoints. Explore every trail, climb the hill, chase the sunset.',
+    description: 'No clock, no checkpoints. Explore every trail, climb every peak, chase the sunset.',
     difficulty: 'Easy',
     startHour: 8,
     route: null,
@@ -149,6 +165,73 @@ export const STAGES: StageDef[] = [
   },
 ]
 
+// ---- missions ----------------------------------------------------------------
+
+/** Time to beat (s) for a pace goal on a route of this length. */
+export const parTime = (goal: { pace: number }, totalMetres: number) => Math.ceil(totalMetres / goal.pace / 5) * 5
+
+export interface MissionState {
+  elapsed: number
+  total: number
+  damage: number
+  recoveries: number
+  winchUses: number
+}
+
+/** Whether the goal is (still) met. */
+export function goalMet(g: MissionGoal, s: MissionState): boolean {
+  switch (g.kind) {
+    case 'time': return s.elapsed <= parTime(g, s.total)
+    case 'damage': return s.damage <= g.max + 1e-6
+    case 'recover': return s.recoveries <= g.max
+    case 'winch': return s.winchUses <= g.max
+  }
+}
+
+export function goalLabel(g: MissionGoal, total: number): string {
+  switch (g.kind) {
+    case 'time': return `Finish within ${formatTime(parTime(g, total)).replace(/\.0$/, '')}`
+    case 'damage': return `Damage under ${Math.round(g.max * 100)}%`
+    case 'recover': return g.max === 0 ? 'No recoveries' : `At most ${g.max} recover${g.max === 1 ? 'y' : 'ies'}`
+    case 'winch': return g.max === 0 ? 'No winch' : `Winch at most ${g.max}×`
+  }
+}
+
+const PROGRESS_KEY = 'ridgeline.progress2' // 2: longer levels in a new order
+
+/** Best star count per level (missing = not finished). */
+export function loadProgress(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}') as Record<string, number>
+  } catch {
+    return {}
+  }
+}
+
+export function saveStars(stageId: string, stars: number): Record<string, number> {
+  const all = loadProgress()
+  all[stageId] = Math.max(all[stageId] ?? 0, stars)
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(all))
+  } catch {
+    // storage unavailable – progress lasts for this session only
+  }
+  return all
+}
+
+export const LEVELS = STAGES.filter((s) => s.level !== undefined)
+
+/** Free modes are always open; a level opens when the one before it is finished. */
+export function isUnlocked(stage: StageDef, progress: Record<string, number>): boolean {
+  if (stage.level === undefined || stage.level === 1) return true
+  const prev = LEVELS.find((s) => s.level === stage.level! - 1)
+  return !prev || (progress[prev.id] ?? 0) > 0
+}
+
+/** Highest open level that is not finished yet (or the last one). */
+export const currentLevel = (progress: Record<string, number>) =>
+  LEVELS.find((s) => isUnlocked(s, progress) && !progress[s.id]) ?? LEVELS[LEVELS.length - 1]
+
 /** Start points for Custom Roam. */
 export interface RoamStart {
   id: string
@@ -166,6 +249,12 @@ export const ROAM_STARTS: RoamStart[] = [
   { id: 'mudbog', name: 'Valley Mud Bog', at: [-14, -96], face: [8, -30] },
   { id: 'rockgarden', name: 'Rock Garden', at: [-140, 62], face: [-100, 60] },
   { id: 'hill', name: 'Hill Climb', at: [62, -73], face: [115, -72] },
+  { id: 'eagle', name: 'Eagle Peak trail', road: 'eagle', frac: 0.02 },
+  { id: 'thunder', name: 'Thunder Mountain trail', road: 'thunder', frac: 0.02 },
+  { id: 'skyline', name: 'Iron Mountain trail', road: 'skyline', frac: 0.03 },
+  { id: 'cedar', name: 'Cedar Ridge trail', road: 'cedar', frac: 0.03 },
+  { id: 'widow', name: "Widow's Peak trail", road: 'widow', frac: 0.03 },
+  { id: 'baldy', name: 'Old Baldy trail', road: 'baldy', frac: 0.03 },
   { id: 'ridge', name: 'Ridge Summit', road: 'summit', frac: 0.96 },
 ]
 
@@ -253,6 +342,27 @@ export function stageLengthKm(stage: StageDef): number | null {
   return r ? r.total / 1000 : null
 }
 
+/** Plan view of a route fitted into a w × h box, as an SVG path (for the menus). */
+export function stageOutline(stage: StageDef, w: number, h: number, pad = 8): { path: string; start: [number, number]; end: [number, number] } | null {
+  menuRoads ??= buildRoadCurves()
+  const r = buildRoute(menuRoads, stage)
+  if (!r) return null
+  const n = r.pts.length / 2
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (let i = 0; i < n; i++) {
+    x0 = Math.min(x0, r.pts[i * 2]); x1 = Math.max(x1, r.pts[i * 2])
+    z0 = Math.min(z0, r.pts[i * 2 + 1]); z1 = Math.max(z1, r.pts[i * 2 + 1])
+  }
+  const k = Math.min((w - pad * 2) / Math.max(1, x1 - x0), (h - pad * 2) / Math.max(1, z1 - z0))
+  const ox = (w - (x1 - x0) * k) / 2
+  const oz = (h - (z1 - z0) * k) / 2
+  // world +X is left when looking along +Z: mirror X so the map reads north-up
+  const at = (i: number): [number, number] => [+(w - (ox + (r.pts[i * 2] - x0) * k)).toFixed(1), +(h - (oz + (r.pts[i * 2 + 1] - z0) * k)).toFixed(1)]
+  let path = ''
+  for (let i = 0; i < n; i++) path += `${i ? 'L' : 'M'}${at(i).join(' ')}`
+  return { path, start: at(0), end: at(n - 1) }
+}
+
 /** Checkpoint gates every ~140 m along the route, plus the finish line. */
 export function makeCheckpoints(route: Route, terrain: TerrainData): Checkpoint[] {
   const out: Checkpoint[] = []
@@ -279,7 +389,7 @@ export function formatTime(seconds: number) {
   return `${m}:${s.toFixed(1).padStart(4, '0')}`
 }
 
-const BEST_KEY = 'ridgeline.best2' // 2: trails were rebuilt harder, older times no longer compare
+const BEST_KEY = 'ridgeline.best4' // 4: longer levels, older times no longer compare
 
 export function loadBestTimes(): Record<string, number> {
   try {

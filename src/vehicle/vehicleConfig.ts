@@ -14,7 +14,7 @@ export interface WheelConfig {
 }
 
 export const BASE_TORQUE_CURVE: [number, number][] = [
-  [0, 260], [800, 330], [1500, 480], [2400, 560], [3400, 520], [4200, 440], [4800, 340],
+  [0, 120], [800, 165], [1500, 240], [2400, 290], [3400, 280], [4200, 240], [4800, 170],
 ]
 
 export const VEHICLE = {
@@ -46,7 +46,7 @@ export const VEHICLE = {
     reboundDamping: 3800,
     /** below this length the bump stop engages */
     bumpStopLength: 0.06,
-    bumpStopStiffness: 220000,
+    bumpStopStiffness: 150000,
     maxForce: 70000,
     /** longitudinal ray offsets (× wheel radius) approximating the round tyre */
     rayOffsets: [-0.7, -0.35, 0, 0.35, 0.7],
@@ -93,14 +93,16 @@ export const VEHICLE = {
     redlineRpm: 4500,
     limiterRpm: 4700,
     /** torque converter stall speed */
-    stallRpm: 2200,
+    stallRpm: 1900,
     /** extra torque multiplication at full converter slip */
-    converterMultiplication: 0.8,
+    converterMultiplication: 0.55,
     /** [rpm, N·m] */
     torqueCurve: BASE_TORQUE_CURVE.map((p) => [...p]) as [number, number][],
     /** friction / compression braking torque at redline */
     engineBrakeTorque: 95,
-    responsiveness: 9,
+    responsiveness: 5,
+    /** how quickly torque builds when the throttle opens (1/s) – boost, intake and driveline wind-up */
+    torqueRise: 3.2,
     /** crank + flywheel + converter inertia (kg·m²), reflected to the wheels through the gearing */
     inertia: 0.32,
   },
@@ -108,20 +110,25 @@ export const VEHICLE = {
   transmission: {
     reverse: 3.7,
     ratios: [0, 4.17, 2.34, 1.52, 1.14, 0.87],
-    finalDrive: 4.1,
+    finalDrive: 4.3,
+    /** governed top speed */
+    topSpeedKmh: 95,
     lowRange: 2.72,
     efficiency: 0.88,
-    shiftTime: 0.35,
-    shiftCooldown: 0.9,
+    shiftTime: 0.55,
+    shiftCooldown: 1.2,
     /** upshift rpm at zero / full throttle */
-    upshift: [2100, 4100],
+    upshift: [1950, 3600],
     /** must stay well below the rpm right after an upshift (≈ 0.56 × upshift for 1→2) */
-    downshift: [1100, 1700],
-    /** electronic limiter in reverse (≈ 30 km/h) */
-    reverseLimiterRpm: 3000,
+    downshift: [1000, 1550],
+    /** electronic limiter in reverse (≈ 24 km/h) */
+    reverseLimiterRpm: 2250,
     /** LOW range is a crawler range: the gearbox holds 1st–2nd (≈ 30 km/h max) */
     lowRangeMaxGear: 2,
   },
+
+  /** Accelerator pedal: how fast it can travel (1/s). A key press sinks the pedal progressively. */
+  pedal: { rise: 0.55, fall: 3.5, bite: 0.1 },
 
   /** Traction control: integral throttle trim that holds wheelspin near slipThreshold. */
   tractionControl: { enabled: true, slipThreshold: 0.12, dropRate: 4, recoverRate: 1.6, minThrottle: 0.15 },
@@ -163,10 +170,11 @@ export const VEHICLE = {
     repairRate: 0.08,
   },
 
-  /** Front winch (≈ 10 000 lb class). */
+  /** Front and rear winches (≈ 10 000 lb class). */
   winch: {
     /** fairlead position in the body frame (set per truck) */
     point: { x: 0, y: 0.32, z: 2.9 },
+    rear: { x: 0, y: 0.32, z: -2.9 },
     maxForce: 45000,
     maxLength: 35,
     reelSpeed: 0.75,
@@ -179,7 +187,7 @@ export const VEHICLE = {
     friction: 0.6,
     restitution: 0.05,
     linearDamping: 0.02,
-    angularDamping: 0.25,
+    angularDamping: 0.7,
   },
 }
 

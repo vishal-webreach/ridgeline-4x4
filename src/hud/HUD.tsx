@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { lighting, stageRuntime, telemetry } from '../game/runtime'
-import { useGameStore, CAMERA_LABELS } from '../game/store'
+import { useGameStore } from '../game/store'
 import { VEHICLE } from '../vehicle/vehicleConfig'
 import { ControlsHelp } from '../ui/ControlsHelp'
 import { Icon } from '../ui/common'
@@ -8,7 +8,11 @@ import { timeOfDayLabel } from '../environment/Lighting'
 import { formatTime } from '../game/stages'
 import { GearLever } from './GearLever'
 import { CruiseControl } from './CruiseControl'
-import { weather, winch } from '../game/runtime'
+import { Speedometer } from './Speedometer'
+import { MissionPanel } from './MissionPanel'
+import { WinchPanel } from './WinchPanel'
+import { CameraMenu } from './CameraMenu'
+import { weather } from '../game/runtime'
 import { perf } from '../game/perf'
 import { WEATHER_LABELS } from '../game/weather'
 
@@ -21,7 +25,6 @@ const PSI_MARKS: [string, number][] = [['MUD', 10], ['SAND', 16], ['GRAVEL', 24]
  */
 export function HUD({ touch }: { touch: boolean }) {
   const fourWD = useGameStore((s) => s.fourWD)
-  const cameraMode = useGameStore((s) => s.cameraMode)
   const toast = useGameStore((s) => s.toast)
   const showHelp = useGameStore((s) => s.showHelp)
   const muted = useGameStore((s) => s.muted)
@@ -51,17 +54,8 @@ export function HUD({ touch }: { touch: boolean }) {
       pitchTxt: q<HTMLElement>('[data-pitch-txt]'),
       wheels: [0, 1, 2, 3].map((i) => q<SVGRectElement>(`[data-wheel="${i}"]`)),
       wheelsTxt: q<HTMLElement>('[data-wheels-txt]'),
-      fuelBar: q<HTMLElement>('[data-fuel-bar]'),
-      fuelRate: q<HTMLElement>('[data-fuel-rate]'),
-      dmg: q<HTMLElement>('[data-dmg]'),
-      dmgBar: q<HTMLElement>('[data-dmg-bar]'),
-      speed: q<HTMLElement>('[data-speed]'),
-      rpm: q<HTMLElement>('[data-rpm]'),
-      gear: q<HTMLElement>('[data-gear]'),
       weather: q<HTMLElement>('[data-weather]'),
-      winch: q<HTMLElement>('[data-winch]'),
       fps: q<HTMLElement>('[data-fps]'),
-      tcs: q<HTMLElement>('[data-tcs]'),
       alert: q<HTMLElement>('[data-alert]'),
     }
     const cache: Record<string, string> = {}
@@ -77,7 +71,7 @@ export function HUD({ touch }: { touch: boolean }) {
         cache[k] = v
       }
     }
-    const style = (k: string, node: HTMLElement | null, prop: 'width' | 'height' | 'left' | 'transform' | 'display', v: string) => {
+    const style = (k: string, node: HTMLElement | null, prop: 'left' | 'transform' | 'display', v: string) => {
       if (node && cache[k] !== v) {
         node.style[prop] = v
         cache[k] = v
@@ -126,28 +120,8 @@ export function HUD({ touch }: { touch: boolean }) {
         attr(`w${i}`, $.wheels[i], 'class', d ? 'wheel down' : 'wheel up')
       })
       text('wheels', $.wheelsTxt, `${down}/4`)
-      // right cluster
-      style('fuel', $.fuelBar, 'height', `${((T.fuelLiters / T.fuelCapacity) * 100).toFixed(1)}%`)
-      attr('fuelLow', $.fuelBar, 'class', T.fuelLiters / T.fuelCapacity < 0.15 ? 'fuel-fill low' : 'fuel-fill')
-      text('fuelRate', $.fuelRate, T.fuelRate.toFixed(1))
-      text('dmg', $.dmg, `${Math.round(T.damage * 100)}`)
-      style('dmgBar', $.dmgBar, 'width', `${(T.damage * 100).toFixed(0)}%`)
-      text('speed', $.speed, `${Math.round(Math.abs(T.speedKmh))}`)
-      style('rpm', $.rpm, 'width', `${Math.min(100, (T.rpm / VEHICLE.engine.limiterRpm) * 100).toFixed(1)}%`)
-      attr('rpmRed', $.rpm, 'class', T.rpm > VEHICLE.engine.redlineRpm ? 'rpm-fill red' : 'rpm-fill')
-      text('gear', $.gear, T.shifting ? '·' : T.gear === -1 ? 'R' : `D${T.gear}`)
       text('weather', $.weather, weather.type === 'clear' ? '' : WEATHER_LABELS[weather.type].toUpperCase())
       text('fps', $.fps, `${Math.round(perf.fps)} FPS`)
-      // winch status / hint
-      const w = winch.attached
-        ? `WINCH ${winch.length.toFixed(1)} m · ${(winch.tension / 1000).toFixed(0)} kN${touch ? '' : '  —  V reel in · B pay out · G release'}`
-        : winch.candidate
-          ? `${touch ? 'WINCH' : 'G'}: hook ${winch.candidate.kind === 'tree' ? 'tree' : 'boulder'} ${Math.round(winch.candidate.dist)} m`
-          : ''
-      text('winch', $.winch, w)
-      style('winchD', $.winch, 'display', w ? 'block' : 'none')
-      attr('winchC', $.winch, 'class', winch.attached ? 'hud-winch on' : 'hud-winch')
-      attr('tcs', $.tcs, 'class', T.tcsActive ? 'mode-chip tcs active' : 'mode-chip tcs')
       // alerts
       const alert = T.outOfFuel
         ? 'OUT OF FUEL — pause and restart'
@@ -173,7 +147,7 @@ export function HUD({ touch }: { touch: boolean }) {
       {/* top-left: menu buttons */}
       <div className="hud-tl">
         <button className="icon-btn" onClick={() => store().pause()} title="Pause (Esc)"><Icon name="pause" /></button>
-        <button className="icon-btn" onClick={() => store().cycleCamera()} title={`${CAMERA_LABELS[cameraMode]} (C)`}><Icon name="camera" /></button>
+        <CameraMenu />
         <button className="icon-btn" onClick={() => store().toggleHeadlights()} title="Headlights (N)"><Icon name="light" /></button>
         <button className="icon-btn" onClick={() => store().recoverVehicle()} title="Recover (R)"><Icon name="recover" /></button>
         <button className="icon-btn" onClick={() => store().toggleMute()} title="Sound (M)"><Icon name={muted ? 'mute' : 'sound'} /></button>
@@ -200,11 +174,12 @@ export function HUD({ touch }: { touch: boolean }) {
       </div>
 
       {toast && <div key={toast.id} className={`hud-toast ${toast.tone}`}>{toast.text}</div>}
-      <div data-winch className="hud-winch" style={{ display: 'none' }} />
       {showFps && <div data-fps className="hud-fps">— FPS</div>}
       <div data-alert className="hud-alert" style={{ display: 'none' }} />
 
+      <MissionPanel touch={touch} />
       <CruiseControl touch={touch} />
+      {phase === 'playing' && <WinchPanel touch={touch} />}
 
       {/* bottom-left: tyres + attitude */}
       <div className="hud-bl">
@@ -243,34 +218,10 @@ export function HUD({ touch }: { touch: boolean }) {
         </div>
       </div>
 
-      {/* bottom-right: fuel, damage, speed, gear */}
+      {/* instrument cluster */}
       <div className="hud-br">
-        <div className="panel gauges">
-          <div className="fuel-col">
-            <small>F</small>
-            <div className="fuel-tube"><div data-fuel-bar className="fuel-fill" /></div>
-            <small>E</small>
-            <span className="fuel-rate"><b data-fuel-rate>0.0</b> L/h</span>
-          </div>
-          <div className="dmg-col">
-            <span className="dmg-icon"><Icon name="wrench" /></span>
-            <b><span data-dmg>0</span>%</b>
-            <div className="dmg-track"><div data-dmg-bar /></div>
-            <small>DAMAGE</small>
-          </div>
-        </div>
-        <div className="panel drive">
-          <div className="speed-box">
-            <small>SPEED</small>
-            <div><b data-speed>0</b><small> km/h</small></div>
-            <div className="rpm-track"><div data-rpm className="rpm-fill" /></div>
-            <div className="drive-row">
-              <span className="gear" data-gear>D1</span>
-              <span data-tcs className="mode-chip tcs">TCS</span>
-            </div>
-          </div>
-          <GearLever />
-        </div>
+        <div className="panel drive"><GearLever /></div>
+        <Speedometer />
       </div>
 
       {showHelp && phase === 'playing' && (

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useGameStore } from './store'
+import { winch } from './runtime'
 
 /** Held driving keys, polled by the vehicle controller every physics step. */
 export const driveInput = {
@@ -70,6 +71,10 @@ export function useKeyboardControls() {
         case 'KeyH': st.toggleHelp(); break
         case 'KeyN': st.toggleHeadlights(); break
         case 'KeyG': st.toggleWinch(); break
+        case 'KeyY': st.setWinchEnd(winch.end === 'front' ? 'rear' : 'front'); break
+        case 'BracketLeft': st.cycleWinch(-1); break
+        case 'BracketRight': st.cycleWinch(1); break
+        case 'Enter': st.hookWinch(); break
         case 'KeyT': st.toggleTransmission(); break
         case 'KeyX': st.shiftUp(); break
         case 'KeyZ': st.shiftDown(); break

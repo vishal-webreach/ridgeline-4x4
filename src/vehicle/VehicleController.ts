@@ -9,7 +9,7 @@ import {
 import { createWheelState, resetWheelState, type WheelState } from './wheelState'
 import { driveInput } from '../game/input'
 import { audioEvents, sessionRules, telemetry, touchInput, vehicleCommands, winch } from '../game/runtime'
-import { findAnchor } from './winchAnchors'
+import { findAnchors } from './winchAnchors'
 import { useGameStore } from '../game/store'
 import { getWorld } from '../environment/worldState'
 import { sampleHeight } from '../environment/terrainGenerator'
@@ -318,6 +318,7 @@ export class VehicleController {
     // auto throttle: PI control of the speed along the selected gear direction.
     // The pedals always win: gas adds to it, the brake suspends it while held.
     const game = useGameStore.getState()
+    let cruising = false
     if (game.cruise && playing && dtn.gear !== 0) {
       if (this.handbrake) this.cruiseI = 0
       else if (dtn.manual || dtn.gear === -1 ? wantBrake > 0.05 : backKey) {
@@ -327,9 +328,11 @@ export class VehicleController {
       } else {
         const err = game.cruiseSpeed / 3.6 - speed * (dtn.gear === -1 ? -1 : 1)
         // low speeds need a firmer hand: a rock step can stop the truck dead
-        const kp = 0.28 + 0.5 / (1 + game.cruiseSpeed / 10)
+        // (gentler in LOW, where the gearing multiplies every bit of throttle)
+        cruising = !fwdKey
+        const kp = (0.16 + 0.3 / (1 + game.cruiseSpeed / 10)) / (game.lowRange ? 2.2 : 1)
         const raw = err * kp + this.cruiseI
-        if (raw < 1 || err < 0) this.cruiseI = clamp(this.cruiseI + err * dt * 0.35, 0, 0.85)
+        if (raw < 1 || err < 0) this.cruiseI = clamp(this.cruiseI + err * dt * 0.16, 0, 0.9)
         wantThrottle = Math.max(wantThrottle, clamp(raw, 0, 1))
         if (err < -0.4 && !fwdKey) {
           wantThrottle = 0
@@ -347,9 +350,16 @@ export class VehicleController {
     if (this.holding) wantBrake = Math.max(wantBrake, 1)
     // anti-rollback (automatic only): no throttle and moving against the selected gear direction
     const gearDir = dtn.gear === -1 ? -1 : 1
-    if (!dtn.manual && dtn.gear !== 0 && wantThrottle < 0.05 && speed * gearDir < -BR.holdSpeed) wantBrake = Math.max(wantBrake, 1)
+    if (!dtn.manual && dtn.gear !== 0 && wantThrottle < 0.05 && !reeling && speed * gearDir < -BR.holdSpeed) wantBrake = Math.max(wantBrake, 1)
 
-    this.throttle += (wantThrottle - this.throttle) * Math.min(1, dt * (wantThrottle > this.throttle ? 5 : 10))
+    // hill-start assist: the brakes let go only as fast as the engine takes up the load
+    if (dtn.gear !== 0 && wantThrottle > 0.05 && !reeling && speed * gearDir < 0.1 && this.fwd.y * gearDir > 0.08)
+      wantBrake = Math.max(wantBrake, clamp(1 - this.throttle * 2.4, 0, 1))
+
+    // the pedal sinks progressively (no instant full throttle), and comes up quickly
+    const P = VEHICLE.pedal
+    if (wantThrottle > 0.05 && this.throttle < P.bite) this.throttle = Math.min(P.bite, wantThrottle)
+    this.throttle = approach(this.throttle, wantThrottle, dt * (wantThrottle > this.throttle ? (cruising ? 3 : P.rise) : P.fall))
     this.brake += (wantBrake - this.brake) * Math.min(1, dt * 12)
     this.handbrake = playing && (driveInput.handbrake || touchInput.handbrake)
   }
@@ -379,22 +389,29 @@ export class VehicleController {
   }
 
   /**
-   * Winch: a rope from the front fairlead to the anchor. It only pulls when
+   * Winch: a rope from the front or rear fairlead to the anchor. It only pulls when
    * taut (spring + damper, capped at the winch's rated force); reeling in
    * shortens it, paying out lengthens it. Too much distance releases the hook.
    */
   private updateWinch(body: RAPIER.RigidBody, dt: number, playing: boolean) {
     const W = VEHICLE.winch
-    this.hook.set(W.point.x, W.point.y, W.point.z).applyQuaternion(this.quat).add(this.pos)
+    const fairlead = winch.end === 'front' ? W.point : W.rear
+    this.hook.set(fairlead.x, fairlead.y, fairlead.z).applyQuaternion(this.quat).add(this.pos)
     winch.hook.x = this.hook.x
     winch.hook.y = this.hook.y
     winch.hook.z = this.hook.z
     if (!winch.attached) {
       winch.tension = 0
-      if (++this.winchScan % 10 === 0) winch.candidate = findAnchor(this.hook.x, this.hook.y, this.hook.z, this.fwd.x, this.fwd.z, W.maxLength)
+      if (winch.selecting && ++this.winchScan % 10 === 0) {
+        const dir = winch.end === 'front' ? 1 : -1
+        winch.targets = findAnchors(this.hook.x, this.hook.y, this.hook.z, this.fwd.x * dir, this.fwd.z * dir, W.maxLength)
+        // keep the driver's choice as long as it stays in reach
+        const sel = winch.selected
+        if (sel) winch.selected = winch.targets.find((t) => t.x === sel.x && t.z === sel.z) ?? null
+      }
       return
     }
-    winch.candidate = null
+    winch.selecting = false
     if (playing && (driveInput.winchIn || touchInput.winchIn)) winch.length = Math.max(1.5, winch.length - W.reelSpeed * dt)
     if (playing && (driveInput.winchOut || touchInput.winchOut)) winch.length = Math.min(W.maxLength, winch.length + W.payoutSpeed * dt)
     const a = winch.anchor

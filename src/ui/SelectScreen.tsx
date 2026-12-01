@@ -1,47 +1,22 @@
-import { useMemo, useState } from 'react'
-import { useGameStore } from '../game/store'
-import { ROAM_STARTS, STAGES, formatTime, stageLengthKm, type Difficulty } from '../game/stages'
-import { TIME_FLOWS } from '../game/store'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { TIME_FLOWS, useGameStore } from '../game/store'
+import {
+  LEVELS, ROAM_STARTS, STAGES, formatTime, goalLabel, isUnlocked, stageLengthKm, stageOutline, type Difficulty, type StageDef,
+} from '../game/stages'
 import { WEATHER_LABELS } from '../game/weather'
-import { Segmented } from './MainMenu'
 import type { WeatherType } from '../game/runtime'
-import { TRUCKS, getTruck, type TruckSpec } from '../vehicle/trucks'
-import { MenuBackdrop } from './MainMenu'
-import { enterFullscreen, useTouchMode } from './common'
+import { TRUCKS, getTruck } from '../vehicle/trucks'
+import { Segmented } from './MainMenu'
+import { Garage } from './Garage'
+import { SuspensionPanel } from './SuspensionPanel'
+import { Logo, MenuBackdrop, Stars } from './art'
+import { enterFullscreen, Icon, useTouchMode } from './common'
 
 const DIFF_CLASS: Record<Difficulty, string> = { Easy: 'easy', Medium: 'medium', Hard: 'hard', Extreme: 'extreme' }
 
-function hourLabel(h: number) {
+function hourText(h: number) {
   const hh = Math.floor(h)
-  const mm = Math.round((h - hh) * 60)
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
-}
-
-/** Side-view silhouette of a truck in its paint colour. */
-export function TruckSilhouette({ spec }: { spec: TruckSpec }) {
-  const wb = (spec.frontAxle - spec.rearAxle) * 40
-  const cx = 150
-  const fx = cx + wb / 2
-  const rx = cx - wb / 2
-  const r = spec.wheelRadius * 40
-  const front = fx + 44
-  const rear = rx - (spec.body === 'pickup' ? 47 : 39)
-  const cabRear = spec.body === 'pickup' ? fx - 24 - 69 : rear + 4
-  return (
-    <svg viewBox="0 0 300 120" className="truck-sil" aria-hidden>
-      <path d={`M${rear} 82 L${rear} 52 L${cabRear} 50 L${cabRear + 3} 24 L${fx - 45} 22 L${fx - 22} 48 L${front - 4} 52 L${front} 82 Z`} fill={spec.paint} stroke="#0008" strokeWidth="1.5" />
-      {spec.body === 'pickup' && <rect x={rear} y={50} width={cabRear - rear} height={6} fill="#0005" />}
-      <path d={`M${cabRear + 8} 28 L${fx - 47} 27 L${fx - 28} 47 L${cabRear + 8} 47 Z`} fill="#1a242c" />
-      {spec.accessories.roofRack && <rect x={cabRear + 6} y={14} width={fx - 50 - cabRear} height={6} rx={2} fill="#222" />}
-      {spec.accessories.roofRack && <rect x={cabRear + 12} y={10} width={30} height={5} fill="#f07a1a" />}
-      {[fx, rx].map((x) => (
-        <g key={x}>
-          <circle cx={x} cy={88} r={r} fill="#161616" />
-          <circle cx={x} cy={88} r={r * 0.55} fill="#3a3c40" />
-        </g>
-      ))}
-    </svg>
-  )
+  return `${String(hh).padStart(2, '0')}:${String(Math.round((h - hh) * 60)).padStart(2, '0')}`
 }
 
 function StatBar({ label, value }: { label: string; value: number }) {
@@ -53,18 +28,12 @@ function StatBar({ label, value }: { label: string; value: number }) {
   )
 }
 
-function hourText(h: number) {
-  const hh = Math.floor(h)
-  return `${String(hh).padStart(2, '0')}:${String(Math.round((h - hh) * 60)).padStart(2, '0')}`
-}
-
 /** Options for Custom Roam: where, when, weather and rules. */
 function CustomRoamPanel() {
   const c = useGameStore((s) => s.custom)
   const set = useGameStore((s) => s.setCustom)
   return (
-    <div className="custom-panel" onClick={(e) => e.stopPropagation()}>
-      <h3>Custom Roam setup</h3>
+    <div className="custom-panel">
       <label className="custom-row">
         <span>Start at</span>
         <select value={c.start} onChange={(e) => set({ start: e.target.value })}>
@@ -95,7 +64,30 @@ function CustomRoamPanel() {
   )
 }
 
-/** Step 1: pick a trail. Step 2: pick a truck. Then drive. */
+/** Plan view of the route with start and finish. */
+function RouteMap({ stage, w, h }: { stage: StageDef; w: number; h: number }) {
+  const o = useMemo(() => stageOutline(stage, w, h, Math.min(w, h) * 0.12), [stage, w, h])
+  return (
+    <svg className="route-map" viewBox={`0 0 ${w} ${h}`} aria-hidden>
+      {/* contour lines */}
+      {[0.9, 0.7, 0.5, 0.3].map((k) => (
+        <ellipse key={k} cx={w * 0.56} cy={h * 0.48} rx={w * 0.52 * k} ry={h * 0.5 * k} className="contour" transform={`rotate(${-14 + k * 20} ${w / 2} ${h / 2})`} />
+      ))}
+      {o ? (
+        <>
+          <path d={o.path} className="route-shadow" />
+          <path d={o.path} className="route-line" />
+          <circle cx={o.start[0]} cy={o.start[1]} r={h * 0.04} className="route-start" />
+          <circle cx={o.end[0]} cy={o.end[1]} r={h * 0.05} className="route-end" />
+        </>
+      ) : (
+        <text x={w / 2} y={h / 2} className="route-free">FREE</text>
+      )}
+    </svg>
+  )
+}
+
+/** Step 1: pick a level or a free mode. Step 2: pick a truck. Then drive. */
 export function SelectScreen() {
   const stageId = useGameStore((s) => s.stageId)
   const truckId = useGameStore((s) => s.truckId)
@@ -104,77 +96,140 @@ export function SelectScreen() {
   const startStage = useGameStore((s) => s.startStage)
   const toMainMenu = useGameStore((s) => s.toMainMenu)
   const bestTimes = useGameStore((s) => s.bestTimes)
-  const worldReady = useGameStore((s) => s.worldReady)
+  const progress = useGameStore((s) => s.progress)
+  const toast = useGameStore((s) => s.toast)
   const touch = useTouchMode()
   const [step, setStep] = useState<1 | 2>(1)
   const lengths = useMemo(() => Object.fromEntries(STAGES.map((s) => [s.id, stageLengthKm(s)])), [])
-  const stage = STAGES.find((s) => s.id === stageId)!
+  const list = useRef<HTMLDivElement>(null)
+  const stage = STAGES.find((s) => s.id === stageId) ?? STAGES[0]
   const truck = getTruck(truckId)
+  const open = isUnlocked(stage, progress)
+  const metres = (lengths[stage.id] ?? 0) * 1000
+  const stars = LEVELS.reduce((n, l) => n + (progress[l.id] ?? 0), 0)
+
+  // bring the selected level into view when the screen opens
+  useEffect(() => {
+    list.current?.querySelector('.level-card.on')?.scrollIntoView({ block: 'nearest' })
+  }, [step])
 
   const go = () => {
     if (touch) void enterFullscreen()
     void startStage()
   }
 
+  const card = (s: StageDef) => {
+    const unlocked = isUnlocked(s, progress)
+    return (
+      <button key={s.id} className={`level-card ${s.id === stageId ? 'on' : ''} ${unlocked ? '' : 'locked'}`} onClick={() => setStage(s.id)}>
+        <span className="level-no">{unlocked ? (s.level ?? <Icon name="map" />) : <Icon name="lock" />}</span>
+        <span className="level-text">
+          <b>{s.name}</b>
+          <small>{s.region}</small>
+        </span>
+        {s.level !== undefined && <Stars value={progress[s.id] ?? 0} />}
+      </button>
+    )
+  }
+
   return (
-    <div className={`screen select-screen ${worldReady ? 'over-game' : ''}`}>
-      {!worldReady && <MenuBackdrop />}
-      <div className="select-card">
-        <header className="steps">
-          <button className={`step ${step === 1 ? 'on' : ''}`} onClick={() => setStep(1)}>
-            <span className="step-n">1</span>
-            <span><small>TRAIL</small>{stage.name}</span>
-          </button>
-          <button className={`step ${step === 2 ? 'on' : ''}`} onClick={() => setStep(2)}>
-            <span className="step-n">2</span>
-            <span><small>TRUCK</small>{truck.name}</span>
-          </button>
-          <button className="btn small ghost" onClick={toMainMenu}>Menu</button>
-        </header>
+    <div className="screen select">
+      <MenuBackdrop />
+      <div className="home-shade strong" />
+      <header className="select-top">
+        <Logo small />
+        <div className="crumbs">
+          <button className={step === 1 ? 'on' : ''} onClick={() => setStep(1)}><i>1</i> Level</button>
+          <button className={step === 2 ? 'on' : ''} onClick={() => open && setStep(2)}><i>2</i> Truck</button>
+        </div>
+        <div className="home-stats">
+          <span className="stat-chip"><Icon name="star" filled /> {stars} / {LEVELS.length * 3}</span>
+          <button className="icon-btn" onClick={toMainMenu} title="Main menu"><Icon name="home" /></button>
+        </div>
+      </header>
 
+      {step === 1 ? (
+        <div className="select-body">
+          <div className="level-list" ref={list}>
+            <h4>Campaign</h4>
+            {LEVELS.map(card)}
+            <h4>Free driving</h4>
+            {STAGES.filter((s) => s.level === undefined).map(card)}
+          </div>
+          <section className="level-detail">
+            <RouteMap stage={stage} w={420} h={190} />
+            <div className="level-head">
+              <div>
+                <small>{stage.level !== undefined ? `LEVEL ${stage.level}` : 'FREE DRIVING'}</small>
+                <h2>{stage.name}</h2>
+              </div>
+              {stage.level !== undefined && <span className={`diff ${DIFF_CLASS[stage.difficulty]}`}>{stage.difficulty}</span>}
+            </div>
+            <div className="fact-row">
+              {lengths[stage.id] !== null && <span><Icon name="flag" /> {lengths[stage.id]!.toFixed(2)} km</span>}
+              {stage.id !== 'custom' && <span><Icon name="timer" /> {hourText(stage.startHour)}</span>}
+              {stage.id !== 'custom' && <span><Icon name="sun" /> {WEATHER_LABELS[stage.weather]}</span>}
+              <span><Icon name="wheel" /> {stage.psi} psi</span>
+              {bestTimes[stage.id] !== undefined && <span className="best"><Icon name="star" filled /> {formatTime(bestTimes[stage.id])}</span>}
+            </div>
+            <p className="level-desc">{stage.description}</p>
+            {stage.mission && (
+              <div className="mission-box">
+                <h3>{stage.mission.title}</h3>
+                <p>{stage.mission.brief}</p>
+                <ul>
+                  <li><Icon name="star" filled /> Reach the finish</li>
+                  {stage.mission.goals.map((g, i) => <li key={i}><Icon name="star" filled /> {goalLabel(g, metres)}</li>)}
+                </ul>
+              </div>
+            )}
+            {stage.id === 'custom' && <CustomRoamPanel />}
+          </section>
+        </div>
+      ) : (
+        <div className="select-body trucks">
+          <div className="garage-stage">
+            <Garage spec={truck} />
+          </div>
+          <section className="truck-side">
+            <div className="truck-tabs">
+              {TRUCKS.map((t) => (
+                <button key={t.id} className={t.id === truckId ? 'on' : ''} onClick={() => setTruck(t.id)}>
+                  <span className="paint" style={{ background: t.paint }} />
+                  {t.name}
+                </button>
+              ))}
+            </div>
+            <div className="truck-info">
+              <h2>{truck.name}</h2>
+              <p>{truck.tagline}</p>
+              <StatBar label="Power" value={truck.stats.power} />
+              <StatBar label="Weight" value={truck.stats.weight} />
+              <StatBar label="Articulation" value={truck.stats.articulation} />
+              <StatBar label="Agility" value={truck.stats.agility} />
+              <h4>Suspension setup</h4>
+              <SuspensionPanel />
+              <div className="fact-row">
+                <span>{truck.mass} kg</span>
+                <span>{truck.doors} doors</span>
+                <span>{{ v8: 'Petrol V8', i6d: 'Turbo-diesel six', i4: 'Petrol four' }[truck.engineSound]}</span>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      <footer className="select-foot">
+        <button className="btn ghost" onClick={() => (step === 1 ? toMainMenu() : setStep(1))}><Icon name="left" /> Back</button>
         {step === 1 ? (
-          <div className="card-list">
-            {STAGES.map((s) => (
-              <button key={s.id} className={`stage-card ${s.id === stageId ? 'on' : ''}`} onClick={() => setStage(s.id)}>
-                <div className="stage-tags">
-                  <span className={`diff ${DIFF_CLASS[s.difficulty]}`}>{s.route ? s.difficulty : 'Free'}</span>
-                  {lengths[s.id] !== null && <span className="chip">{lengths[s.id]!.toFixed(1)} km</span>}
-                  <span className="chip">{hourLabel(s.startHour)}</span>
-                  {bestTimes[s.id] !== undefined && <span className="chip best">Best {formatTime(bestTimes[s.id])}</span>}
-                </div>
-                <h3>{s.name}</h3>
-                <p className="stage-region">{s.region}</p>
-                {s.id === stageId && <p className="stage-desc">{s.description} <em>Suggested tyres: {s.psi} psi.</em></p>}
-                {s.weather !== 'clear' && <span className="chip weather">{WEATHER_LABELS[s.weather]}</span>}
-              </button>
-            ))}
-            {stageId === 'custom' && <CustomRoamPanel />}
-          </div>
+          <button className="btn primary big" disabled={!open} onClick={() => setStep(2)}>
+            {open ? <>Choose truck <Icon name="right" /></> : <><Icon name="lock" /> Finish level {stage.level! - 1} first</>}
+          </button>
         ) : (
-          <div className="card-list trucks">
-            {TRUCKS.map((t) => (
-              <button key={t.id} className={`truck-card ${t.id === truckId ? 'on' : ''}`} onClick={() => setTruck(t.id)}>
-                <TruckSilhouette spec={t} />
-                <h3>{t.name}</h3>
-                <p className="stage-region">{t.tagline}</p>
-                <StatBar label="Power" value={t.stats.power} />
-                <StatBar label="Weight" value={t.stats.weight} />
-                <StatBar label="Articulation" value={t.stats.articulation} />
-                <StatBar label="Agility" value={t.stats.agility} />
-              </button>
-            ))}
-          </div>
+          <button className="btn primary big" onClick={go}><Icon name="play" filled /> Drive {stage.name}</button>
         )}
-
-        <footer className="select-footer">
-          {step === 1 ? (
-            <button className="btn primary" onClick={() => setStep(2)}>Next: choose a truck</button>
-          ) : (
-            <button className="btn primary" onClick={go}>Drive {stage.name}</button>
-          )}
-          {step === 2 && <button className="btn ghost" onClick={() => setStep(1)}>Back</button>}
-        </footer>
-      </div>
+      </footer>
+      {toast && <div className={`hud-toast ${toast.tone}`}>{toast.text}</div>}
     </div>
   )
 }

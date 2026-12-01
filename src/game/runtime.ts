@@ -85,6 +85,9 @@ export const stageRuntime = {
   running: false,
   finished: false,
   elapsed: 0,
+  /** mission bookkeeping */
+  recoveries: 0,
+  winchUses: 0,
   total: 0,
   distanceToGo: 0,
   next: 0,
@@ -139,7 +142,7 @@ export interface WinchAnchor {
   dist: number
 }
 
-/** Winch: cable from the front bumper to a tree or boulder. */
+/** Winch: cable from the front or rear bumper to a tree or boulder the driver picked. */
 export const winch = {
   attached: false,
   anchor: { x: 0, y: 0, z: 0, kind: 'tree' } as Omit<WinchAnchor, 'dist'>,
@@ -147,8 +150,14 @@ export const winch = {
   length: 0,
   /** current cable tension (N) */
   tension: 0,
-  /** nearest usable anchor in front of the truck */
-  candidate: null as WinchAnchor | null,
+  /** which winch is in use */
+  end: 'front' as 'front' | 'rear',
+  /** the driver is choosing an anchor */
+  selecting: false,
+  /** anchors in reach of the chosen winch, nearest first */
+  targets: [] as WinchAnchor[],
+  /** the anchor the driver picked (never chosen automatically) */
+  selected: null as WinchAnchor | null,
   /** world position of the winch fairlead (for the cable visual) */
   hook: { x: 0, y: 0, z: 0 },
 }

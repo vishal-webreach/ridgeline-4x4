@@ -1,9 +1,14 @@
 import { useState } from 'react'
-import { FPS_CAPS, useGameStore, type FpsCap, type TouchSetting, type Transmission } from '../game/store'
+import { FPS_CAPS, useGameStore, type FpsCap, type SteerMode, type TouchSetting, type Transmission } from '../game/store'
 import { detectTier, QUALITY_LABELS, type QualitySetting } from '../game/quality'
+import { LEVELS, currentLevel } from '../game/stages'
 import { useAudioSettings, type VolumeKey } from '../audio/audioSettings'
+import { getTruck } from '../vehicle/trucks'
 import { ControlsHelp } from './ControlsHelp'
-import { fullscreenSupported, toggleFullscreen, useTouchMode, Icon } from './common'
+import { SuspensionPanel } from './SuspensionPanel'
+import { Garage } from './Garage'
+import { Logo, MenuBackdrop } from './art'
+import { fullscreenSupported, toggleFullscreen, useTouchMode, Icon, type IconName } from './common'
 
 export function Segmented<T extends string>({ value, options, labels, onChange }: { value: T; options: T[]; labels: Record<T, string>; onChange: (v: T) => void }) {
   return (
@@ -29,7 +34,16 @@ function VolumeSlider({ label, id }: { label: string; id: VolumeKey }) {
   )
 }
 
+type Tab = 'graphics' | 'sound' | 'driving' | 'suspension'
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: 'graphics', label: 'Graphics', icon: 'sun' },
+  { id: 'sound', label: 'Sound', icon: 'sound' },
+  { id: 'driving', label: 'Driving', icon: 'wheel' },
+  { id: 'suspension', label: 'Suspension', icon: 'spring' },
+]
+
 export function SettingsPanel() {
+  const [tab, setTab] = useState<Tab>('graphics')
   const quality = useGameStore((s) => s.qualitySetting)
   const setQuality = useGameStore((s) => s.setQuality)
   const touch = useGameStore((s) => s.touchSetting)
@@ -42,99 +56,133 @@ export function SettingsPanel() {
   const setShowFps = useGameStore((s) => s.setShowFps)
   const transmission = useGameStore((s) => s.transmission)
   const toggleTransmission = useGameStore((s) => s.toggleTransmission)
+  const steerMode = useGameStore((s) => s.steerMode)
+  const setSteerMode = useGameStore((s) => s.setSteerMode)
+  const steerSens = useGameStore((s) => s.steerSens)
+  const setSteerSens = useGameStore((s) => s.setSteerSens)
   const fpsLabels = Object.fromEntries(FPS_CAPS.map((f) => [String(f), f === 0 ? 'V-Sync' : String(f)])) as Record<string, string>
   return (
     <div className="settings">
-      <div className="setting">
-        <span>Graphics</span>
-        <Segmented<QualitySetting> value={quality} options={['auto', 'low', 'medium', 'high', 'ultra']} labels={QUALITY_LABELS} onChange={setQuality} />
+      <div className="tabs" role="tablist">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <Icon name={t.icon} /> {t.label}
+          </button>
+        ))}
       </div>
-      <p className="setting-note">Auto picked <b>{QUALITY_LABELS[detectTier()]}</b> for this device. <b>Extreme</b> is for strong gaming GPUs. Resolution also adapts while you drive.</p>
-      <div className="setting">
-        <span>FPS limit</span>
-        <Segmented<string> value={String(fpsCap)} options={FPS_CAPS.map(String)} labels={fpsLabels} onChange={(v) => setFpsCap(Number(v) as FpsCap)} />
-      </div>
-      <div className="setting">
-        <span>Show FPS</span>
-        <Segmented<'on' | 'off'> value={showFps ? 'on' : 'off'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => setShowFps(v === 'on')} />
-      </div>
-      <div className="setting">
-        <span>Gearbox</span>
-        <Segmented<Transmission> value={transmission} options={['auto', 'manual']} labels={{ auto: 'Automatic', manual: 'Manual' }} onChange={(v) => v !== transmission && toggleTransmission()} />
-      </div>
-      <div className="setting">
-        <span>Touch controls</span>
-        <Segmented<TouchSetting> value={touch} options={['auto', 'on', 'off']} labels={{ auto: 'Auto', on: 'On', off: 'Off' }} onChange={setTouch} />
-      </div>
-      <div className="setting">
-        <span>Sound</span>
-        <Segmented<'on' | 'off'> value={muted ? 'off' : 'on'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => (v === 'off') !== muted && toggleMute()} />
-      </div>
-      <VolumeSlider label="Master volume" id="master" />
-      <VolumeSlider label="Engine" id="engine" />
-      <VolumeSlider label="Tyres, effects & nature" id="world" />
+      {tab === 'graphics' && (
+        <>
+          <div className="setting">
+            <span>Quality</span>
+            <Segmented<QualitySetting> value={quality} options={['auto', 'low', 'medium', 'high', 'ultra']} labels={QUALITY_LABELS} onChange={setQuality} />
+          </div>
+          <p className="setting-note">Auto picked <b>{QUALITY_LABELS[detectTier()]}</b> for this device. <b>Extreme</b> is for strong gaming GPUs.</p>
+          <div className="setting">
+            <span>FPS limit</span>
+            <Segmented<string> value={String(fpsCap)} options={FPS_CAPS.map(String)} labels={fpsLabels} onChange={(v) => setFpsCap(Number(v) as FpsCap)} />
+          </div>
+          <div className="setting">
+            <span>Show FPS</span>
+            <Segmented<'on' | 'off'> value={showFps ? 'on' : 'off'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => setShowFps(v === 'on')} />
+          </div>
+        </>
+      )}
+      {tab === 'sound' && (
+        <>
+          <div className="setting">
+            <span>Sound</span>
+            <Segmented<'on' | 'off'> value={muted ? 'off' : 'on'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => (v === 'off') !== muted && toggleMute()} />
+          </div>
+          <VolumeSlider label="Master volume" id="master" />
+          <VolumeSlider label="Engine" id="engine" />
+          <VolumeSlider label="Tyres, effects & nature" id="world" />
+        </>
+      )}
+      {tab === 'suspension' && <SuspensionPanel />}
+      {tab === 'driving' && (
+        <>
+          <div className="setting">
+            <span>Gearbox</span>
+            <Segmented<Transmission> value={transmission} options={['auto', 'manual']} labels={{ auto: 'Automatic', manual: 'Manual' }} onChange={(v) => v !== transmission && toggleTransmission()} />
+          </div>
+          <div className="setting">
+            <span>Touch controls</span>
+            <Segmented<TouchSetting> value={touch} options={['auto', 'on', 'off']} labels={{ auto: 'Auto', on: 'On', off: 'Off' }} onChange={setTouch} />
+          </div>
+          <div className="setting">
+            <span>Touch steering</span>
+            <Segmented<SteerMode> value={steerMode} options={['buttons', 'wheel', 'slider', 'tilt']} labels={{ buttons: 'Buttons', wheel: 'Wheel', slider: 'Slider', tilt: 'Tilt' }} onChange={setSteerMode} />
+          </div>
+          <label className="setting volume">
+            <span>Touch steering sensitivity</span>
+            <input type="range" min={0.5} max={1.8} step={0.05} value={steerSens} onChange={(e) => setSteerSens(Number(e.target.value))} />
+            <b>{Math.round(steerSens * 100)}%</b>
+          </label>
+        </>
+      )}
     </div>
   )
 }
 
+type Panel = 'none' | 'settings' | 'controls'
+
+/** Home screen: the player's truck on a turntable in front of the mountains. */
 export function MainMenu() {
   const openSelect = useGameStore((s) => s.openSelect)
   const toast = useGameStore((s) => s.toast)
+  const progress = useGameStore((s) => s.progress)
+  const truckId = useGameStore((s) => s.truckId)
+  const setStage = useGameStore((s) => s.setStage)
   const touch = useTouchMode()
-  const [panel, setPanel] = useState<'none' | 'settings' | 'controls'>('none')
+  const [panel, setPanel] = useState<Panel>('none')
+  const toggle = (p: Panel) => setPanel((cur) => (cur === p ? 'none' : p))
+
+  const truck = getTruck(truckId)
+  const level = currentLevel(progress)
+  const stars = LEVELS.reduce((n, l) => n + (progress[l.id] ?? 0), 0)
+  const done = LEVELS.filter((l) => progress[l.id]).length
 
   return (
-    <div className="screen menu-screen">
+    <div className="screen home">
       <MenuBackdrop />
-      <div className="menu-card">
-        <div className="brand">
-          <div className="brand-mark">4×4</div>
-          <div>
-            <h1>RIDGELINE</h1>
-            <p className="brand-sub">Off-road trail driving</p>
-          </div>
-        </div>
-        <p className="menu-blurb">
-          Crawl rock gardens, wade mud bogs and climb to the summits. Air down, lock in LOW range and beat the clock on
-          every trail – day or night.
-        </p>
-        <div className="menu-buttons">
-          <button className="btn primary" onClick={openSelect}>Play</button>
-          <button className={`btn ${panel === 'settings' ? 'active' : ''}`} onClick={() => setPanel(panel === 'settings' ? 'none' : 'settings')}>Settings</button>
-          <button className={`btn ${panel === 'controls' ? 'active' : ''}`} onClick={() => setPanel(panel === 'controls' ? 'none' : 'controls')}>Controls</button>
+      <Garage spec={truck} />
+      <div className="home-shade" />
+
+      <header className="home-top">
+        <Logo />
+        <div className="home-stats">
+          <span className="stat-chip"><Icon name="star" filled /> {stars} / {LEVELS.length * 3}</span>
+          <span className="stat-chip"><Icon name="flag" /> {done} / {LEVELS.length}</span>
           {fullscreenSupported() && (
-            <button className="btn" onClick={toggleFullscreen}><Icon name="fullscreen" /> Fullscreen</button>
+            <button className="icon-btn" onClick={toggleFullscreen} title="Fullscreen"><Icon name="fullscreen" /></button>
           )}
         </div>
-        {panel === 'settings' && <SettingsPanel />}
-        {panel === 'controls' && <ControlsHelp touch={touch} />}
-        {toast && <div className={`menu-toast ${toast.tone}`}>{toast.text}</div>}
-      </div>
-    </div>
-  )
-}
+      </header>
 
-export function MenuBackdrop() {
-  return (
-    <svg className="backdrop" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden>
-      <defs>
-        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#25394a" />
-          <stop offset="0.55" stopColor="#c98f5a" />
-          <stop offset="1" stopColor="#e8b77c" />
-        </linearGradient>
-      </defs>
-      <rect width="1600" height="900" fill="url(#sky)" />
-      <circle cx="1180" cy="520" r="70" fill="#f6d79a" opacity="0.9" />
-      <path d="M0 600 L180 430 L300 520 L470 360 L640 520 L800 410 L980 560 L1150 400 L1330 540 L1480 450 L1600 520 L1600 900 L0 900 Z" fill="#4a3f45" opacity="0.75" />
-      <path d="M0 680 L140 590 L260 650 L420 540 L580 660 L760 570 L900 670 L1100 560 L1260 660 L1420 590 L1600 650 L1600 900 L0 900 Z" fill="#2e3532" />
-      <path d="M0 760 L200 700 L380 750 L560 690 L760 770 L980 700 L1180 760 L1400 700 L1600 750 L1600 900 L0 900 Z" fill="#1b221f" />
-      {Array.from({ length: 34 }, (_, i) => {
-        const x = i * 50 + ((i * 37) % 23)
-        const h = 40 + ((i * 53) % 35)
-        const y = 735 + ((i * 29) % 30)
-        return <path key={i} d={`M${x} ${y} l14 -${h} l14 ${h} z`} fill="#141a17" />
-      })}
-    </svg>
+      <nav className="home-nav">
+        <button className="play-btn" onClick={() => { setStage(level.id); openSelect() }}>
+          <span className="play-icon"><Icon name="play" filled /></span>
+          <span className="play-text">
+            <b>{done > 0 ? 'CONTINUE' : 'START'}</b>
+            <small>Level {level.level} · {level.name}</small>
+          </span>
+        </button>
+        <button className="nav-btn" onClick={openSelect}><Icon name="map" /> <span>Campaign & roam</span></button>
+        <button className={`nav-btn ${panel === 'settings' ? 'on' : ''}`} onClick={() => toggle('settings')}><Icon name="gear" /> <span>Settings</span></button>
+        <button className={`nav-btn ${panel === 'controls' ? 'on' : ''}`} onClick={() => toggle('controls')}><Icon name="help" /> <span>Controls</span></button>
+      </nav>
+
+      {panel !== 'none' && (
+        <aside className="home-panel">
+          <div className="home-panel-head">
+            <h2>{panel === 'settings' ? 'Settings' : 'Controls'}</h2>
+            <button className="icon-btn" onClick={() => setPanel('none')} aria-label="Close"><Icon name="close" /></button>
+          </div>
+          {panel === 'settings' ? <SettingsPanel /> : <ControlsHelp touch={touch} />}
+        </aside>
+      )}
+
+      {toast && <div className={`hud-toast ${toast.tone}`}>{toast.text}</div>}
+    </div>
   )
 }

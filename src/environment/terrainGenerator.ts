@@ -116,7 +116,7 @@ export class TerrainShape {
     const sq = Math.max(Math.abs(x), Math.abs(z)) / WORLD.half
     const rad = Math.hypot(x, z) / WORLD.half
     const e = sq * 0.6 + rad * 0.4 + fbm(this.n, x * 0.006 + 90, z * 0.006 - 40, 3) * 0.07
-    return smoothstep(0.6, 0.98, e)
+    return smoothstep(0.68, 1, e)
   }
 
   /** Natural terrain before roads are carved. */
@@ -130,6 +130,10 @@ export class TerrainShape {
     const H = FEATURES.hill
     const hd2 = (x - H.x) ** 2 + (z - H.z) ** 2
     h += H.height * Math.exp(-hd2 / (2 * H.sigma * H.sigma))
+    for (const M of FEATURES.mountains) {
+      const d2 = (x - M.x) ** 2 + (z - M.z) ** 2
+      if (d2 < 16 * M.sigma * M.sigma) h += M.height * Math.exp(-d2 / (2 * M.sigma * M.sigma))
+    }
     return h
   }
 
@@ -208,7 +212,21 @@ export function buildRoadCurves(): Road[] {
       pts[i * 2] = spaced[i].x
       pts[i * 2 + 1] = spaced[i].z
     }
-    return { def, pts, heights: new Float32Array(n), n, spacing: len / segs }
+    const spacing = len / segs
+    const m = def.meander
+    if (m) {
+      // push every point sideways along a sine wave (fading out at the ends so junctions stay put)
+      const src = pts.slice()
+      for (let i = 1; i < n - 1; i++) {
+        const tx = src[(i + 1) * 2] - src[(i - 1) * 2]
+        const tz = src[(i + 1) * 2 + 1] - src[(i - 1) * 2 + 1]
+        const tl = Math.hypot(tx, tz) || 1
+        const off = m.amp * Math.sin((i * spacing * Math.PI * 2) / m.wave) * Math.min(1, i / 6, (n - 1 - i) / 6)
+        pts[i * 2] += (-tz / tl) * off
+        pts[i * 2 + 1] += (tx / tl) * off
+      }
+    }
+    return { def, pts, heights: new Float32Array(n), n, spacing }
   })
 }
 
@@ -268,6 +286,7 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
   const tmpH = new Float32Array(count)
   const tmpLat = new Float32Array(count)
   const tmpAlong = new Float32Array(count)
+  const tmpGrade = new Float32Array(count)
   const featureRock = new Float32Array(count)
   const featureH = new Float32Array(count)
   const featureMud = new Float32Array(count)
@@ -292,6 +311,17 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
         c++
       }
       road.heights[i] = s / c
+    }
+    // 2b) hills along the trail; the grade limit below keeps them climbable
+    for (const f of TRAIL_FEATURES[def.id] ?? []) {
+      if (f.type !== 'hump') continue
+      const a = f.from * n
+      const b = f.to * n
+      const crests = Math.max(1, Math.round(((b - a) * road.spacing) / 30))
+      for (let i = Math.max(0, Math.ceil(a)); i <= Math.min(n - 1, b); i++) {
+        const u = (i - a) / (b - a)
+        road.heights[i] += 5.5 * Math.sin(Math.PI * u * crests) ** 2
+      }
     }
     // 3) limit the grade (forward + backward pass, twice for loops)
     const maxStep = def.maxGrade * road.spacing
@@ -326,6 +356,7 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
             tmpH[v] = ha + (hb - ha) * u
             tmpLat[v] = (bx - ax) * (z - az) - (bz - az) * (x - ax) >= 0 ? d : -d
             tmpAlong[v] = (s + u) * road.spacing
+            tmpGrade[v] = Math.abs(hb - ha) / road.spacing
           }
         }
       }
@@ -347,7 +378,7 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
       if (d - def.halfWidth < t.roadDist[v]) {
         t.road[v * 3] = clamp(tmpLat[v], -9, 9)
         t.road[v * 3 + 1] = tmpAlong[v]
-        t.road[v * 3 + 2] = (1 - smoothstep(def.halfWidth + 0.5, def.halfWidth + 4, d)) * (def.id === 'loop' ? 0.75 : 1)
+        t.road[v * 3 + 2] = (1 - smoothstep(def.halfWidth + 0.5, def.halfWidth + 4, d)) * (def.id === 'camp' ? 0.85 : 1)
         t.roadDist[v] = d - def.halfWidth
       }
       const frac = tmpAlong[v] / (road.spacing * n)
@@ -356,7 +387,7 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
         if (f.type === 'ledge' || f.type === 'rubble') featureRock[v] = Math.max(featureRock[v], core * 0.8)
         const u = (frac - f.from) / (f.to - f.from)
         const wide = 1 - smoothstep(def.halfWidth + 0.8, def.halfWidth + 4.5, d)
-        const dh = trailFeatureHeight(f.type, tmpAlong[v], tmpLat[v], u) * wide
+        const dh = trailFeatureHeight(f.type, tmpAlong[v], tmpLat[v], u) * wide * clamp(1.2 - tmpGrade[v] * 1.5, 0.4, 1) // gentler where the trail is already steep
         if (dh !== 0) featureH[v] = dh
         if (f.type === 'bog') featureMud[v] = Math.max(featureMud[v], (1 - smoothstep(def.halfWidth - 0.4, def.halfWidth + 1.6, d)) * clamp(Math.min(u, 1 - u) * 6, 0, 1))
       }

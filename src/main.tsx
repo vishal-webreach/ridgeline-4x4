@@ -9,6 +9,7 @@ import { perf, useRenderDpr } from './game/perf'
 import { engineAudio } from './audio/EngineAudio'
 import { installAtmosphere } from './render/atmosphere'
 import './styles.css'
+import './theme.css'
 
 // must run before any material compiles
 installAtmosphere()

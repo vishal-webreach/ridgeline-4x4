@@ -79,16 +79,24 @@ export function castSuspension(
   wheel.compression = S.restLength - wheel.length
 }
 
+/** Damper curve: full slope up to the knee speed, then a flatter one. */
+const digress = (v: number, knee: number, slope: number) => (v <= knee ? v : knee + (v - knee) * slope)
+
 /** Spring + velocity-dependent damper + progressive bump stop. Returns N (≥ 0). */
 export function suspensionForce(wheel: WheelState, dt: number): number {
   if (!wheel.grounded) return 0
   const compression = S.restLength - wheel.length
   const velocity = Math.max(-6, Math.min(6, (wheel.prevLength - wheel.length) / dt)) // + = compressing
-  const damping = velocity > 0 ? S.bumpDamping : S.reboundDamping
-  let f = S.stiffness * compression + damping * velocity
+  // digressive dampers: firm for body movement, but they blow off on sharp hits,
+  // so a rock edge no longer kicks the truck into the air
+  const v = Math.abs(velocity)
+  const f0 = velocity > 0 ? S.bumpDamping * digress(v, 0.45, 0.22) : -S.reboundDamping * digress(v, 0.7, 0.5)
+  let f = S.stiffness * compression + f0
   if (wheel.rawLength < S.bumpStopLength) {
     const into = S.bumpStopLength - wheel.rawLength
-    f += S.bumpStopStiffness * into + into * into * S.bumpStopStiffness * 4
+    const stop = S.bumpStopStiffness * into + into * into * S.bumpStopStiffness * 4
+    // rubber gives back only part of the energy it takes
+    f += velocity < 0 ? stop * 0.4 : stop
   }
   return Math.max(0, Math.min(S.maxForce, f))
 }

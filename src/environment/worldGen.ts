@@ -44,6 +44,16 @@ export interface WorldData {
 
 export const GRASS_CHUNK = 64
 
+/** Trails that end on a summit: flag and turning area at the top. */
+const PEAKS = [
+  { id: 'eagle', label: 'Eagle Peak', color: '#3f8fd8' },
+  { id: 'thunder', label: 'Thunder Mountain', color: '#8a5bd0' },
+  { id: 'skyline', label: 'Iron Mountain', color: '#e0662c' },
+  { id: 'cedar', label: 'Cedar Ridge', color: '#4fae6c' },
+  { id: 'widow', label: "Widow's Peak", color: '#d8462f' },
+  { id: 'baldy', label: 'Old Baldy', color: '#d9b23a' },
+]
+
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
 const cache = new Map<QualityTier, WorldData>()
@@ -62,7 +72,7 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
   onProgress(0.05, 'Surveying the valley…')
   await tick()
   const roads = buildRoadCurves()
-  const loop = roads.find((r) => r.def.id === 'loop')!
+  const loop = roads.find((r) => r.def.id === 'camp')!
   const summit = roads.find((r) => r.def.id === 'summit')!
 
   // spawn on the main loop; fuel station on a flat pad beside it
@@ -72,10 +82,16 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
   const fuelPad: Pad = { x: sp.x + leftX * 14, z: sp.z + leftZ * 14, radius: 8.5, levelAt: { x: sp.x, z: sp.z }, h: 0 }
   const summitEnd = { x: summit.pts[(summit.n - 1) * 2], z: summit.pts[(summit.n - 1) * 2 + 1] }
   const summitPad: Pad = { x: summitEnd.x, z: summitEnd.z, radius: 9, h: 0 }
+  // turning areas at the top of the other climbs
+  const peaks = PEAKS.map(({ id }) => {
+    const r = roads.find((rd) => rd.def.id === id)!
+    const pad: Pad = { x: r.pts[(r.n - 1) * 2], z: r.pts[(r.n - 1) * 2 + 1], radius: 7, h: 0 }
+    return pad
+  })
 
   onProgress(0.12, 'Sculpting mountains and carving trails…')
   await tick()
-  const terrain = buildTerrain(shape, noise, roads, [fuelPad, summitPad], rand)
+  const terrain = buildTerrain(shape, noise, roads, [fuelPad, summitPad, ...peaks], rand)
 
   onProgress(0.42, 'Painting terrain textures…')
   await tick()
@@ -94,6 +110,7 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
   const markers: Marker[] = [
     { x: H.x, z: H.z, y: sampleHeight(terrain, H.x, H.z), label: 'Hill Climb Summit', color: '#e3a33b' },
     { x: summitPad.x, z: summitPad.z, y: sampleHeight(terrain, summitPad.x, summitPad.z), label: 'Ridge Summit', color: '#d8462f' },
+    ...PEAKS.map(({ label, color }, i) => ({ x: peaks[i].x, z: peaks[i].z, y: sampleHeight(terrain, peaks[i].x, peaks[i].z), label, color })),
   ]
 
   // keep-out zones for props
@@ -101,6 +118,7 @@ export async function generateWorld(tier: QualityTier, onProgress: (p: number, l
     { x: spawn.x, z: spawn.z, r: 22 },
     { x: fuelPad.x, z: fuelPad.z, r: 16 },
     { x: summitPad.x, z: summitPad.z, r: 12 },
+    ...peaks.map((p) => ({ x: p.x, z: p.z, r: 10 })),
   ]
   const blocked = (x: number, z: number, extra = 0) => keepOut.some((k) => (x - k.x) ** 2 + (z - k.z) ** 2 < (k.r + extra) ** 2)
 
@@ -237,7 +255,8 @@ function placeTrailFeatures(t: TerrainData, roads: Road[], rand: Rand, rocks: Ro
         for (let i = i0; i <= i1; i++) {
           const c = at(i)
           if (blocked(c.x, c.z)) continue
-          for (let k = 0; k < 6; k++) {
+          const stones = road.def.kind === 'rocky' ? 6 : 4
+          for (let k = 0; k < stones; k++) {
             const o = randRange(rand, -hw - 0.6, hw + 0.6)
             const a = randRange(rand, -1.6, 1.6)
             const s = rand() < 0.2 ? randRange(rand, 0.5, 0.64) : randRange(rand, 0.22, 0.46)
@@ -343,7 +362,7 @@ function placeRocks(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ra
   }
 
   // 5) scattered boulders across the valley
-  for (let trial = 0; trial < 4000 && rocks.length < wild + 330; trial++) {
+  for (let trial = 0; trial < 4000 && rocks.length < wild + 400; trial++) {
     const x = randRange(rand, -lim, lim)
     const z = randRange(rand, -lim, lim)
     if (sampleField(t, t.roadDist, x, z) < 2.5) continue
@@ -354,7 +373,7 @@ function placeRocks(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ra
   }
 
   // 6) large cliffs/boulders in the boundary mountains
-  for (let trial = 0; trial < 3000 && rocks.length < wild + 420; trial++) {
+  for (let trial = 0; trial < 3000 && rocks.length < wild + 500; trial++) {
     const x = randRange(rand, -lim, lim)
     const z = randRange(rand, -lim, lim)
     if (shape.edgeFactor(x, z) < 0.55) continue
@@ -450,10 +469,16 @@ function placeLogs(t: TerrainData, shape: TerrainShape, roads: Road[], rand: Ran
       })
     }
   }
-  across('valley', [0.08, 0.14, 0.21, 0.27, 0.46, 0.52, 0.66, 0.74, 0.93])
+  across('valley', [0.08, 0.14, 0.37, 0.5, 0.6, 0.74])
   across('rocky', [0.12, 0.34, 0.62, 0.8])
-  across('summit', [0.2, 0.3, 0.5, 0.7, 0.85])
-  across('loop', [0.55, 0.72])
+  across('summit', [0.22, 0.33, 0.48, 0.7])
+  across('eagle', [0.33, 0.57])
+  across('thunder', [0.29, 0.42, 0.67])
+  across('skyline', [0.18, 0.45, 0.73])
+  across('cedar', [0.21, 0.38, 0.55, 0.76])
+  across('widow', [0.3, 0.46, 0.68])
+  across('baldy', [0.21, 0.38, 0.55, 0.76])
+  across('camp', [0.3, 0.66])
   across('forest', [0.05, 0.12, 0.2, 0.27, 0.36, 0.44, 0.52, 0.6, 0.69, 0.77, 0.85, 0.93])
   const lim = WORLD.boundary - 10
   for (let trial = 0; trial < 3000 && logs.length < 90; trial++) {
