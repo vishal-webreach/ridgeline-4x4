@@ -460,6 +460,18 @@ export class VehicleController {
     if (dtn.gear !== 0 && wantThrottle > 0.05 && !reeling && speed * gearDir < 0.1 && this.fwd.y * gearDir > 0.08)
       wantBrake = Math.max(wantBrake, clamp(1 - this.throttle * 2.4, 0, 1))
 
+    // anti-rollback for both gearboxes (after the hill-start assist, so it wins over the gas):
+    //  1. while a manual gear change has the engine disconnected (lever moving, clutch still
+    //     biting), the brakes hold a truck that is stopping or stopped on an uphill
+    //  2. rolling backwards against the selected gear (say, 1st picked again mid-roll): brake
+    //     until it stops, then the hill-start assist lets go as the engine takes the load
+    if (!reeling && (dtn.gear !== 0 || dtn.shifting)) {
+      const dir = (dtn.shifting ? dtn.leverGear : dtn.gear) === -1 ? -1 : 1
+      const declutched = dtn.manual && (dtn.shifting || dtn.clutch < 0.95)
+      if (declutched && this.fwd.y * dir > 0.05 && speed * dir < 0.3) wantBrake = Math.max(wantBrake, 1)
+      if (speed * dir < -0.6) wantBrake = Math.max(wantBrake, 1)
+    }
+
     // the pedal sinks progressively (no instant full throttle), and comes up quickly
     const P = VEHICLE.pedal
     if (wantThrottle > 0.05 && this.throttle < P.bite) this.throttle = Math.min(P.bite, wantThrottle)

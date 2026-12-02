@@ -110,7 +110,7 @@ export class Drivetrain {
     const v = this.groundOmega * VEHICLE.wheelRadius
     if (sel === 'P' && Math.abs(v) > 1) return 'moving'
     if (sel === 'R' && v > 2) return 'moving'
-    if ((sel === 'D' || sel === '2' || sel === '1') && v < -2) return 'moving'
+    if ((sel === 'D' || sel === '2' || sel === '1') && v < -7) return 'moving'
     this.selector = sel
     if (sel === 'P' || sel === 'N' || sel === 'R') {
       this.gear = this.pendingGear = sel === 'R' ? -1 : 0
@@ -128,7 +128,7 @@ export class Drivetrain {
     if (g === this.leverGear) return 'ok'
     const v = this.groundOmega * VEHICLE.wheelRadius
     if (g === -1 && v > 1.5) return 'moving'
-    if (g > 0 && v < -2.5) return 'moving'
+    if (g > 0 && v < -7) return 'moving'
     if (g > 0 && Math.abs(this.groundOmega) * this.ratio(g, this.low) * RAD_TO_RPM > E.limiterRpm + 250) return 'overrev'
     this.clutch = 0
     if (g <= 0 || this.gear <= 0) {
@@ -165,7 +165,11 @@ export class Drivetrain {
     this.groundOmega = groundOmega
     this.low = lowRange
     // the clutch bites gradually after every manual shift
-    if (this.manual) this.clutch = this.shifting ? 0 : Math.min(1, this.clutch + dt / T.clutchTime)
+    if (this.manual) {
+      // the clutch bites faster in the crawling gears (1st, reverse) and in LOW range
+      const bite = T.clutchTime * (this.gear === 1 || this.gear === -1 ? 0.55 : 1) * (lowRange ? 0.7 : 1)
+      this.clutch = this.shifting ? 0 : Math.min(1, this.clutch + dt / bite)
+    }
     // speed governor: fades the throttle out over the last 10 km/h
     const kmh = Math.abs(groundOmega) * VEHICLE.wheelRadius * 3.6
     const throttle = outOfFuel ? 0 : throttleIn * clamp((T.topSpeedKmh - kmh) / 10, 0, 1)
