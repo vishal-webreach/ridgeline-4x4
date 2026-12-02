@@ -13,7 +13,7 @@ const TIPS = [
   'Auto throttle holds a crawl speed for you – you only have to steer.',
 ]
 
-export function LoadingScreen() {
+export function LoadingScreen({ leaving = false }: { leaving?: boolean }) {
   const progress = useGameStore((s) => s.loadingProgress)
   const label = useGameStore((s) => s.loadingLabel)
   const stage = getStage(useGameStore((s) => s.stageId))
@@ -26,7 +26,7 @@ export function LoadingScreen() {
 
   const pct = Math.round(progress * 100)
   return (
-    <div className="screen loading">
+    <div className={`screen loading ${leaving ? 'leaving' : ''}`}>
       <MenuBackdrop />
       <div className="home-shade strong" />
       <div className="loading-top"><Logo small /></div>

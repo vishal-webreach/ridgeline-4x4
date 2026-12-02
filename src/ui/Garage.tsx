@@ -67,7 +67,7 @@ export function Garage({ spec, fallback = null }: { spec: TruckSpec; fallback?: 
             <spotLight position={[-6, 4, -5]} intensity={140} angle={0.6} penumbra={1} color="#7fb0ff" />
             <pointLight position={[0, 1.2, 6]} intensity={14} color="#ffb56a" />
             <group>
-              <ParkedTruck key={spec.id} spec={spec} />
+              <ParkedTruck key={`truck-${spec.id}`} spec={spec} />
               {/* turntable */}
               <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.012, 0]}>
                 <circleGeometry args={[3.5, 72]} />
@@ -77,7 +77,7 @@ export function Garage({ spec, fallback = null }: { spec: TruckSpec; fallback?: 
                 <ringGeometry args={[3.42, 3.5, 96]} />
                 <meshBasicMaterial color="#f0a63a" />
               </mesh>
-              <ContactShadows key={spec.id} position={[0, 0.004, 0]} opacity={0.75} scale={9} blur={2.2} far={2.4} resolution={512} frames={1} />
+              <ContactShadows key={`shadow-${spec.id}-${spec.wheelRadius}`} position={[0, 0.004, 0]} opacity={0.75} scale={9} blur={2.2} far={2.4} resolution={512} frames={1} />
             </group>
             <Environment resolution={128} frames={1}>
               <Lightformer intensity={2.4} position={[0, 5, 2]} scale={[9, 3, 1]} color="#ffffff" rotation={[Math.PI / 2, 0, 0]} />

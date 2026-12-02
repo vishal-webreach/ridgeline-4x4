@@ -362,6 +362,9 @@ export function buildTruck(spec: TruckSpec): TruckVisual {
     b.box('trim', [0.012, 0.035, zW - cabBase - 0.1], [s * (cabW / 2 + 0.008), 0.985, (zW + cabBase) / 2])
     // indicators on the mirrors
     b.box('amber', [0.02, 0.035, 0.12], [s * (cabW / 2 + 0.165), 1.15, zW - 0.18])
+    // side marker light near the front corner (glows brighter with the headlights)
+    b.box('plastic', [0.02, 0.07, 0.16], [s * (hw + 0.008), 0.7, front - 0.17])
+    b.box('amber', [0.02, 0.05, 0.13], [s * (hw + 0.016), 0.7, front - 0.17])
     b.box('glass', [0.06, 0.13, 0.012], [s * (cabW / 2 + 0.14), 1.1, zW - 0.302])
     // wipers
     b.tube('plastic', [s * 0.1, 0.985, zW + 0.03], [s * 0.55, 1.16, zW - 0.08], 0.011, 4)

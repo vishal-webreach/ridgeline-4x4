@@ -1,9 +1,10 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, CanvasTexture, Color, MeshStandardMaterial, MeshBasicMaterial, SRGBColorSpace, type Group, type Mesh } from 'three'
+import { CanvasTexture, Color, MeshStandardMaterial, SRGBColorSpace, type Group, type Mesh } from 'three'
 import { stageRuntime, telemetry } from './runtime'
 import { useGameStore } from './store'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
+import { makeBeamMaterial, updateBeamNear } from '../render/beam'
 
 const GATE_RADIUS = 11
 
@@ -93,9 +94,10 @@ function CheckpointGates() {
       : new MeshStandardMaterial({ color: '#d9dcd6', emissive: '#000000', roughness: 0.6 }))),
     [cps],
   )
-  const beamMat = useMemo(() => new MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.28, blending: AdditiveBlending, depthWrite: false, fog: false }), [])
+  const beamMat = useMemo(() => makeBeamMaterial('#ffb347', 0.3), [])
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera }) => {
+    updateBeamNear(beamMat, camera, vehicleRefs.object)
     const next = stageRuntime.next
     const pulse = 0.6 + Math.sin(clock.elapsedTime * 5) * 0.4
     cps.forEach((_, i) => {
@@ -117,7 +119,7 @@ function CheckpointGates() {
     const target = cps[next]
     if (beam.current) {
       beam.current.visible = !!target && !stageRuntime.finished
-      if (target) beam.current.position.set(target.x, target.y + 20, target.z)
+      if (target) beam.current.position.set(target.x, target.y + 30, target.z)
     }
   })
 
@@ -137,8 +139,9 @@ function CheckpointGates() {
           </mesh>
         </group>
       ))}
-      <mesh ref={beam} material={beamMat}>
-        <cylinderGeometry args={[0.6, 0.6, 40, 12, 1, true]} />
+      {/* seen through far mountains, so the next checkpoint is never lost; nearby things still cover it */}
+      <mesh ref={beam} material={beamMat} renderOrder={19}>
+        <cylinderGeometry args={[0.8, 0.8, 60, 12, 1, true]} />
       </mesh>
     </group>
   )

@@ -30,6 +30,8 @@ export const telemetry = {
   refueling: false,
   repairing: false,
   outOfFuel: false,
+  /** the engine is running (ignition on, caught, and fuel in the tank) */
+  engineOn: false,
   engineLoad: 0,
   /** fastest tyre surface speed and wheelspin (m/s) */
   tyreSpeed: 0,

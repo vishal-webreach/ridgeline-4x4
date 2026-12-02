@@ -20,13 +20,15 @@ export function AudioDriver() {
   return null
 }
 
-/** Click feedback for every button in the menus and HUD. */
+/** Click feedback for every button in the menus and HUD (and the tap buttons of the touch controls). */
 export function UiSounds() {
   useEffect(() => {
+    // fetch the recorded sounds right away, so even the first menu clicks use them
+    void engineAudio.loadRecordings()
     const on = (e: PointerEvent) => {
       const b = (e.target as Element | null)?.closest?.('button')
-      // driving controls make their own noise
-      if (b && !b.closest('.touch-ui')) engineAudio.click()
+      // pedals, steering and the horn make their own noise; tap buttons there are marked data-click
+      if (b && (!b.closest('.touch-ui') || b.hasAttribute('data-click'))) engineAudio.click()
     }
     window.addEventListener('pointerdown', on)
     return () => window.removeEventListener('pointerdown', on)

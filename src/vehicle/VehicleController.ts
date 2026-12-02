@@ -44,6 +44,7 @@ export class VehicleController {
   private holding = true
   private flippedTime = 0
   private outOfFuelNotified = false
+  private engineHint = 0
   private ray: RAPIER.Ray
   private filterFlags: number
 
@@ -438,6 +439,11 @@ export class VehicleController {
         }
       }
     } else this.cruiseI = 0
+    // engine off: the gas pedal does nothing, so the brakes keep holding the truck
+    if (game.engine !== 'on') {
+      wantThrottle = 0
+      this.cruiseI = 0
+    }
 
     // hill-hold: latches when (nearly) stopped with no throttle, releases on throttle
     if (wantThrottle > 0.05) this.holding = false
@@ -460,6 +466,7 @@ export class VehicleController {
     this.throttle = approach(this.throttle, wantThrottle, dt * (wantThrottle > this.throttle ? (cruising ? 3 : P.rise) : P.fall))
     this.brake += (wantBrake - this.brake) * Math.min(1, dt * 12)
     this.handbrake = game.handbrake
+    dtn.engineOn = game.engine === 'on'
 
     // the classic mistakes get a reminder instead of silence
     this.hbDrag = playing && this.handbrake && dtn.gear !== 0 && fwdAmt > 0.3 ? this.hbDrag + dt : 0
@@ -467,7 +474,12 @@ export class VehicleController {
       this.hbDrag = -6
       game.showToast('The handbrake is on', 'warn')
     }
-    this.gearHint = playing && dtn.gear === 0 && fwdAmt > 0.3 && Math.abs(speed) < 1 ? this.gearHint + dt : 0
+    this.engineHint = playing && game.engine === 'off' && fwdAmt > 0.3 ? this.engineHint + dt : 0
+    if (this.engineHint > 0.8) {
+      this.engineHint = -6
+      game.showToast('The engine is off – press START', 'warn')
+    }
+    this.gearHint = playing && game.engine === 'on' && dtn.gear === 0 && fwdAmt > 0.3 && Math.abs(speed) < 1 ? this.gearHint + dt : 0
     if (this.gearHint > 1.2) {
       this.gearHint = -6
       game.showToast(dtn.inPark ? 'In P – select D to drive' : 'In neutral – select a gear', 'warn')
@@ -606,6 +618,8 @@ export class VehicleController {
     const outOfFuel = this.drivetrain.fuel <= 0
     if (outOfFuel && !this.outOfFuelNotified) {
       this.outOfFuelNotified = true
+      // the engine dies (with its cut-out sound) and has to be started again after refuelling
+      useGameStore.getState().stopEngine()
       useGameStore.getState().showToast('Out of fuel – press Restart in the pause menu', 'warn')
     }
     if (!outOfFuel) this.outOfFuelNotified = false
@@ -653,6 +667,7 @@ export class VehicleController {
     T.z = this.pos.z
     T.heading = Math.atan2(this.fwd.x, this.fwd.z)
     T.outOfFuel = outOfFuel
+    T.engineOn = this.drivetrain.engineOn && !outOfFuel
     T.engineLoad = this.drivetrain.load
     T.odometer += (Math.abs(speed) * dt) / 1000
   }

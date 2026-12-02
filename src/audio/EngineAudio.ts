@@ -4,6 +4,39 @@ import { audioEvents, lighting, telemetry, touchInput, weather, winch } from '..
 import { driveInput } from '../game/input'
 import { VEHICLE } from '../vehicle/vehicleConfig'
 import { SOUND_KEYS, useAudioSettings, type SoundKey } from './audioSettings'
+import truckStartUrl from '../../sounds/truck-start-engine.wav'
+import truckAccelUrl from '../../sounds/truck-accelerating.wav'
+import engineStartUrl from '../../sounds/car-engine-starting-2.mp3'
+import gearShiftUrl from '../../sounds/gear-shift.wav'
+import buttonUrl from '../../sounds/button.wav'
+
+/**
+ * Recorded sounds from the sounds/ folder, and how each is cut up. If one
+ * fails to load, the built-in sound is used instead.
+ *  - car-engine-starting-2.mp3: the starter, when START is pressed ('rec-start')
+ *  - truck-start-engine.wav: its steady idle is the engine loop heard off the gas ('rec-engine')
+ *  - truck-accelerating.wav: a short low-rev stretch looped for on the gas ('rec-load')
+ *  - gear-shift.wav: gear lever and transfer case
+ *  - button.wav: every button click in the game
+ */
+const RECORDINGS = { idle: truckStartUrl, accel: truckAccelUrl, starter: engineStartUrl, shift: gearShiftUrl, button: buttonUrl }
+/** seconds of each file used (from, to) */
+const CUTS = { idle: [1.5, 5.5], load: [0.6, 1.5] } as const
+/**
+ * Tuning for the recorded engine loops. They are played at normal speed at
+ * idle and sped up with the revs: REC_RANGE is how much faster at the rev
+ * limiter (1.4 → 2.4× at full revs). REC_PITCH gives each engine type its own
+ * voice. LOAD_PITCH: the on-gas stretch was recorded at higher revs than the
+ * idle (about 1.37×), so it is slowed by that much to match.
+ */
+const REC_RANGE = 1.4
+const REC_PITCH = { v8: 1, i6d: 0.88, i4: 1.15 } satisfies Record<EngineKind, number>
+const LOAD_PITCH = 1.37
+/** Seconds into the start sound where the engine catches: the truck gets power and the loop takes over. */
+const START_CATCH = 0.9
+export const ENGINE_CATCH = START_CATCH
+/** Volumes of the recorded effects (1 = as loud as the built-in sounds) */
+const VOL = { shift: 0.35, lowRange: 0.3, click: 0.35 }
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const smooth = (a: number, b: number, v: number) => {
@@ -20,6 +53,48 @@ function toBuffer(key: string, data: Float32Array) {
   b.getChannelData(0).set(data)
   buffers.set(key, b)
   return b
+}
+
+function toBufferAt(key: string, data: Float32Array, rate: number) {
+  const b = new AudioBuffer({ length: data.length, sampleRate: rate, numberOfChannels: 1 })
+  b.getChannelData(0).set(data)
+  buffers.set(key, b)
+}
+
+const slice = (d: Float32Array, rate: number, [a, b]: readonly [number, number]) =>
+  d.slice(Math.round(a * rate), Math.min(d.length, Math.round(b * rate)))
+
+function toMono(b: AudioBuffer) {
+  const out = new Float32Array(b.length)
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const d = b.getChannelData(c)
+    for (let i = 0; i < out.length; i++) out[i] += d[i] / b.numberOfChannels
+  }
+  return out
+}
+
+/** Cuts the silence an mp3 encoder adds at the start and end. */
+function trimSilence(d: Float32Array) {
+  let peak = 0
+  for (const v of d) peak = Math.max(peak, Math.abs(v))
+  const thr = peak * 0.004
+  let a = 0
+  let b = d.length - 1
+  while (a < b && Math.abs(d[a]) <= thr) a++
+  while (b > a && Math.abs(d[b]) <= thr) b--
+  return d.slice(a, b + 1)
+}
+
+/** Blends the end of a recording into its start, so it repeats without a click. */
+function seamless(d: Float32Array, rate: number) {
+  const xf = Math.min(Math.round(0.05 * rate), Math.floor(d.length / 4))
+  const n = d.length - xf
+  const out = d.slice(0, n)
+  for (let i = 0; i < xf; i++) {
+    const t = (i / xf) * (Math.PI / 2)
+    out[i] = d[i] * Math.sin(t) + d[n + i] * Math.cos(t)
+  }
+  return out
 }
 
 /** A convolver needs its impulse at the context's own sample rate. */
@@ -76,7 +151,9 @@ interface EngineVoice extends LoopVoice {
 /**
  * The game's sound: engine recordings crossfaded by rpm and load, turbo, gear
  * and suspension noises, tyres on each surface, winch, air line, horn, weather
- * and wildlife. All of it is synthesised in synth.ts when the first stage loads.
+ * and wildlife. The engine and its start come from the recordings in
+ * sounds/ when they load; everything else (and the engine, if a
+ * recording is missing) is synthesised in synth.ts when the first stage loads.
  */
 class EngineAudio {
   private ctx: AudioContext | null = null
@@ -92,6 +169,20 @@ class EngineAudio {
   private turboGain!: GainNode
   private loops = new Map<LoopName, LoopVoice>()
   private engine: EngineVoice[] = []
+  /** the recorded engine loop, used instead of `engine` when it loaded */
+  private recLoop: LoopVoice | null = null
+  /** the recorded on-gas loop, crossfaded with recLoop by throttle */
+  private recGas: LoopVoice | null = null
+  private recLoad: Promise<void> | null = null
+  /** all recordings have been tried (loaded or failed) */
+  private recDone = false
+  /** the starter sound now playing, cut short if the engine is switched off again */
+  private startupSrc: AudioBufferSourceNode | null = null
+  /** when the engine last caught (context time), for its fade-in */
+  private onSince = 0
+  private lastAlive = false
+  /** when the driver last moved the gear lever (context time) */
+  private leverAt = -10
   private kind: EngineKind = 'v8'
   private builtKind: EngineKind | null = null
   private building = false
@@ -188,7 +279,10 @@ class EngineAudio {
     this.building = true
     const pause = () => new Promise((r) => setTimeout(r, 0))
     const want = this.kind
-    for (const rpm of ENGINE_BANDS) {
+    await this.loadRecordings()
+    // with the recorded engine there is no need to render the built-in one
+    const bands = buffers.has('rec-engine') ? [] : ENGINE_BANDS
+    for (const rpm of bands) {
       for (const on of [false, true]) {
         const key = `${want}-${rpm}-${on}`
         if (!buffers.has(key)) {
@@ -227,14 +321,82 @@ class EngineAudio {
     return { src, gain, g: 0, r: 1 }
   }
 
+  /**
+   * Fetches and decodes the files in sounds/ once, as soon as the game opens
+   * (decoding needs no running audio, so menu clicks have the new sound early).
+   */
+  loadRecordings() {
+    if (this.recLoad) return this.recLoad
+    let decoder: BaseAudioContext | null = this.ctx
+    try {
+      decoder ??= new OfflineAudioContext(1, 1, 44100)
+    } catch {
+      decoder = null
+    }
+    if (!decoder) return Promise.resolve()
+    const dec = decoder
+    this.recLoad = Promise.all(
+      Object.entries(RECORDINGS).map(async ([name, url]) => {
+        try {
+          const res = await fetch(url)
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const decoded = await dec.decodeAudioData(await res.arrayBuffer())
+          const rate = decoded.sampleRate
+          const mono = toMono(decoded)
+          // the same loudness as the built-in sounds, so the volume sliders keep their balance
+          if (name === 'idle') {
+            S.level(mono, 0.22)
+            toBufferAt('rec-engine', seamless(slice(mono, rate, CUTS.idle), rate), rate)
+          } else if (name === 'accel') {
+            toBufferAt('rec-load', S.level(seamless(slice(mono, rate, CUTS.load), rate), 0.27), rate)
+          } else if (name === 'starter') {
+            toBufferAt('rec-start', S.level(trimSilence(mono), 0.22), rate)
+          } else if (name === 'shift') {
+            toBufferAt('rec-shift', S.level(trimSilence(mono), 0.22), rate)
+          } else {
+            toBufferAt('rec-click', S.level(trimSilence(mono), 0.22), rate)
+          }
+        } catch (err) {
+          console.warn(`Sound ${name} not loaded, using the built-in one`, err)
+        }
+      }),
+    ).then(() => {
+      this.recDone = true
+    })
+    return this.recLoad
+  }
+
   private startEngine(kind: EngineKind) {
     for (const v of this.engine) v.src.stop()
     this.engine = []
+    for (const v of [this.recLoop, this.recGas]) v?.src.stop()
+    this.recLoop = this.recGas = null
+    this.builtKind = kind
+    if (buffers.has('rec-engine')) {
+      this.recLoop = this.makeVoice('rec-engine', this.engineFilter)
+      if (buffers.has('rec-load')) this.recGas = this.makeVoice('rec-load', this.engineFilter)
+      return
+    }
     ENGINE_BANDS.forEach((rpm, band) => {
       for (const load of [false, true])
         this.engine.push({ ...this.makeVoice(`${kind}-${rpm}-${load}`, this.engineFilter), band, load, rpm: engineLoopInfo(rpm).rpm })
     })
-    this.builtKind = kind
+  }
+
+  /** Plays the start sound and fades it out once the engine has caught, while the loop fades in. */
+  private playStartup(vol: number) {
+    const ctx = this.ctx!
+    const src = ctx.createBufferSource()
+    src.buffer = buffers.get('rec-start')!
+    const g = ctx.createGain()
+    src.connect(g).connect(this.engineBus)
+    const t = ctx.currentTime
+    g.gain.setValueAtTime(vol, t)
+    g.gain.setValueAtTime(vol, t + START_CATCH + 0.3)
+    g.gain.linearRampToValueAtTime(0, t + START_CATCH + 1.0)
+    src.start(t)
+    src.stop(t + START_CATCH + 1.1)
+    this.startupSrc = src
   }
 
   private startLoop(name: LoopName) {
@@ -258,7 +420,7 @@ class EngineAudio {
       p.pan.value = pan
       node = node.connect(p)
     }
-    node.connect(name === 'click' || name === 'chime' || name === 'finish' ? this.uiBus : this.fxBus)
+    node.connect(name === 'click' || name === 'rec-click' || name === 'chime' || name === 'finish' ? this.uiBus : name.startsWith('rec-') ? this.engineBus : this.fxBus)
     if (echo > 0) {
       const e = ctx.createGain()
       e.gain.value = echo
@@ -332,8 +494,59 @@ class EngineAudio {
 
   click() {
     if (!this.ensure()) return
+    void this.loadRecordings()
+    if (buffers.has('rec-click')) {
+      this.shot('rec-click', VOL.click * this.mix.ui)
+      return
+    }
+    // the old click only if gear-shift.wav could not be loaded at all
+    if (!this.recDone) return
     if (!buffers.has('click')) toBuffer('click', S.uiClick())
     this.shot('click', 0.5 * this.mix.ui, 0.95 + Math.random() * 0.1)
+  }
+
+  /** The driver moved the gear lever or selector (gear-shift.wav). */
+  gearLever() {
+    if (!this.ctx) return
+    this.leverAt = this.ctx.currentTime
+    if (buffers.has('rec-shift')) this.shot('rec-shift', VOL.shift * this.mix.gearbox, 0.95 + Math.random() * 0.1)
+    else this.shot('clunk0', 0.4 * this.mix.gearbox, 0.9 + Math.random() * 0.2)
+  }
+
+  /** START pressed: the starter cranks (the store gives the truck power after ENGINE_CATCH seconds). */
+  engineStart() {
+    if (!this.ensure() || this.ctx?.state !== 'running') return
+    if (buffers.has('rec-start')) this.playStartup(0.75 * this.mix.engine)
+    else this.shot('starter', 0.6 * this.mix.engine)
+  }
+
+  /**
+   * STOP pressed, handbrake pulled or out of fuel: the engine winds down. Made
+   * from the running engine's own loop (slowing and fading out over about a
+   * second), so it always matches the engine you heard.
+   */
+  engineStop() {
+    this.startupSrc?.stop()
+    this.startupSrc = null
+    const ctx = this.ctx
+    if (!ctx || ctx.state !== 'running') return
+    const loop = this.recLoop
+    const buffer = buffers.get('rec-engine')
+    const level = Math.max(loop?.g ?? 0, this.recGas?.g ?? 0)
+    if (loop && buffer && level > 0.01) {
+      const t = ctx.currentTime
+      const src = ctx.createBufferSource()
+      src.buffer = buffer
+      src.loop = true
+      src.playbackRate.setValueAtTime(loop.r, t)
+      src.playbackRate.exponentialRampToValueAtTime(loop.r * 0.4, t + 0.9)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(level, t)
+      g.gain.setTargetAtTime(0, t + 0.12, 0.25)
+      src.connect(g).connect(this.engineFilter)
+      src.start(t, Math.random() * buffer.duration)
+      src.stop(t + 1.6)
+    }
   }
 
   checkpoint(final: boolean) {
@@ -351,19 +564,21 @@ class EngineAudio {
     const now = ctx.currentTime
     const T = telemetry
     const run = playing && this.active
-    this.world.gain.setTargetAtTime(run && this.engine.length ? 1 : 0, now, run ? 0.15 : 0.06)
+    this.world.gain.setTargetAtTime(run && (this.engine.length || this.recLoop) ? 1 : 0, now, run ? 0.15 : 0.06)
     if (!run) return
     if (this.builtKind !== this.kind) void this.build()
 
-    if (!this.started && buffers.has('starter')) {
+    if (!this.started) {
       this.started = true
       this.lastGear = T.gear
       this.lastLow = lowRange
-      this.shot('starter', 0.6 * this.mix.engine)
     }
 
     // ---- engine ----
-    const alive = !T.outOfFuel
+    // heard only while it runs (after START, with fuel); it fades in as it catches
+    const alive = T.engineOn
+    if (alive && !this.lastAlive) this.onSince = now
+    this.lastAlive = alive
     this.load += (T.engineLoad * (T.shifting ? 0.2 : 1) - this.load) * Math.min(1, dt * 12)
     const rpm = Math.max(500, T.rpm)
     const limiting = rpm >= VEHICLE.engine.limiterRpm - 30 && T.engineLoad > 0.5
@@ -374,7 +589,17 @@ class EngineAudio {
     const off = Math.sqrt(1 - clamp01(this.load * 1.1) * 0.9)
     const hi = smooth(900, 4300, rpm)
     const mix = this.mix
-    const vol = alive ? (0.36 + 0.3 * this.load + 0.22 * hi) * cut * mix.engine : 0
+    const catchUp = smooth(0, 0.6, now - this.onSince)
+    const vol = alive ? (0.36 + 0.3 * this.load + 0.22 * hi) * cut * mix.engine * catchUp : 0
+    if (this.recLoop) {
+      const E = VEHICLE.engine
+      const rev = (rpm - E.idleRpm) / (E.limiterRpm - E.idleRpm)
+      const rate = REC_PITCH[this.kind] * Math.max(0.8, 1 + rev * REC_RANGE)
+      if (this.recGas) {
+        this.set(this.recLoop, vol * off, rate, 0.04)
+        this.set(this.recGas, vol * on, rate / LOAD_PITCH, 0.04)
+      } else this.set(this.recLoop, vol, rate, 0.03)
+    }
     for (const v of this.engine) {
       const b = ENGINE_BANDS
       const c = Math.log(b[v.band])
@@ -384,7 +609,8 @@ class EngineAudio {
       const eq = Math.sin((w * Math.PI) / 2)
       this.set(v, eq * (v.load ? on : off) * vol, Math.min(3, rpm / v.rpm), 0.03)
     }
-    const bright = (900 + 2600 * this.load + 2400 * hi) * (interior ? 0.42 : 1)
+    // a recording already has its own tone, so it is only muffled a little when off the gas
+    const bright = (this.recLoop ? 1800 + 3500 * this.load + 3000 * hi : 900 + 2600 * this.load + 2400 * hi) * (interior ? 0.42 : 1)
     this.engineFilter.frequency.setTargetAtTime(bright, now, 0.05)
 
     // turbo: spools with load and revs, whistles, dumps when the throttle lifts
@@ -401,8 +627,13 @@ class EngineAudio {
     this.turboGain.gain.setTargetAtTime(this.boost * this.boost * 0.02 * turbo * mix.gearbox, now, 0.08)
 
     // gearbox & transfer case
-    if (T.gear !== this.lastGear || (T.shifting && !this.lastShifting)) this.shot('clunk0', 0.28 * mix.gearbox, 0.9 + Math.random() * 0.2)
-    if (lowRange !== this.lastLow) this.shot('clunk1', 0.6 * mix.gearbox, 0.8)
+    // the gearbox engaging (automatic shifts too); a lever the driver just moved has already made its sound
+    const leverJustMoved = now - this.leverAt < 0.6
+    if ((T.gear !== this.lastGear || (T.shifting && !this.lastShifting)) && !leverJustMoved && alive) this.shot('clunk0', 0.28 * mix.gearbox, 0.9 + Math.random() * 0.2)
+    if (lowRange !== this.lastLow) {
+      if (buffers.has('rec-shift')) this.shot('rec-shift', VOL.lowRange * mix.gearbox, 0.8)
+      else this.shot('clunk1', 0.6 * mix.gearbox, 0.8)
+    }
     this.lastGear = T.gear
     this.lastShifting = T.shifting
     this.lastLow = lowRange

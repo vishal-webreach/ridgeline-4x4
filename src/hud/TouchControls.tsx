@@ -57,6 +57,7 @@ export function TouchControls() {
     sync()
   }
   const tap = (fn: () => void) => ({
+    'data-click': '',
     onPointerDown: (e: RPointerEvent) => {
       e.preventDefault()
       navigator.vibrate?.(8)

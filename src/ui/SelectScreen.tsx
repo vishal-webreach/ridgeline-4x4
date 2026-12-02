@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { TIME_FLOWS, useGameStore } from '../game/store'
+import { TIME_FLOWS, TIME_PRESETS, stageHour, useGameStore, type TimePreset } from '../game/store'
 import {
   CHAPTERS, LEVELS, ROAM_STARTS, STAGES, formatTime, goalLabel, isUnlocked, stageLengthKm, stageOutline, type Difficulty, type StageDef,
 } from '../game/stages'
@@ -40,8 +40,17 @@ function CustomRoamPanel() {
           {ROAM_STARTS.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
       </label>
-      <label className="custom-row">
+      <div className="custom-row">
         <span>Time of day <b>{hourText(c.hour)}</b></span>
+        <Segmented<string>
+          value={TIME_PRESETS.find((p) => p.hour === c.hour)?.id ?? ''}
+          options={TIME_PRESETS.map((p) => p.id)}
+          labels={Object.fromEntries(TIME_PRESETS.map((p) => [p.id, p.label]))}
+          onChange={(id) => set({ hour: TIME_PRESETS.find((p) => p.id === id)!.hour, timeScale: 0 })}
+        />
+      </div>
+      <label className="custom-row">
+        <span>Exact time</span>
         <input type="range" min={0} max={23.75} step={0.25} value={c.hour} onChange={(e) => set({ hour: Number(e.target.value) })} />
       </label>
       <div className="custom-row">
@@ -59,6 +68,25 @@ function CustomRoamPanel() {
       <div className="custom-row">
         <span>Damage</span>
         <Segmented<'on' | 'off'> value={c.damage ? 'on' : 'off'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => set({ damage: v === 'on' })} />
+      </div>
+    </div>
+  )
+}
+
+/** Levels and free roam: keep the level's own time or always play at a chosen time (e.g. only at night). */
+function LevelTimePanel({ startHour }: { startHour: number }) {
+  const t = useGameStore((s) => s.levelTime)
+  const set = useGameStore((s) => s.setLevelTime)
+  const labels = { level: `Level (${hourText(startHour)})`, ...Object.fromEntries(TIME_PRESETS.map((p) => [p.id, p.label])) } as Record<TimePreset, string>
+  return (
+    <div className="custom-panel">
+      <div className="custom-row">
+        <span>Time of day <b>{hourText(stageHour(startHour, t))}</b></span>
+        <Segmented<TimePreset> value={t.preset} options={['level', ...TIME_PRESETS.map((p) => p.id)]} labels={labels} onChange={(preset) => set({ preset, timeScale: preset === 'level' ? 1 / 60 : 0 })} />
+      </div>
+      <div className="custom-row">
+        <span>Clock</span>
+        <Segmented<string> value={String(t.timeScale)} options={TIME_FLOWS.map((f) => String(f.scale))} labels={Object.fromEntries(TIME_FLOWS.map((f) => [String(f.scale), f.label]))} onChange={(v) => set({ timeScale: Number(v) })} />
       </div>
     </div>
   )
@@ -98,6 +126,7 @@ export function SelectScreen() {
   const bestTimes = useGameStore((s) => s.bestTimes)
   const progress = useGameStore((s) => s.progress)
   const toast = useGameStore((s) => s.toast)
+  const levelTime = useGameStore((s) => s.levelTime)
   const touch = useTouchMode()
   const [step, setStep] = useState<1 | 2>(1)
   const lengths = useMemo(() => Object.fromEntries(STAGES.map((s) => [s.id, stageLengthKm(s)])), [])
@@ -173,7 +202,7 @@ export function SelectScreen() {
             </div>
             <div className="fact-row">
               {lengths[stage.id] !== null && <span><Icon name="flag" /> {lengths[stage.id]!.toFixed(2)} km</span>}
-              {stage.id !== 'custom' && <span><Icon name="timer" /> {hourText(stage.startHour)}</span>}
+              {stage.id !== 'custom' && <span><Icon name="timer" /> {hourText(stageHour(stage.startHour, levelTime))}</span>}
               {stage.id !== 'custom' && <span><Icon name="sun" /> {WEATHER_LABELS[stage.weather]}</span>}
               <span><Icon name="wheel" /> {stage.psi} psi</span>
               {bestTimes[stage.id] !== undefined && <span className="best"><Icon name="star" filled /> {formatTime(bestTimes[stage.id])}</span>}
@@ -189,7 +218,7 @@ export function SelectScreen() {
                 </ul>
               </div>
             )}
-            {stage.id === 'custom' && <CustomRoamPanel />}
+            {stage.id === 'custom' ? <CustomRoamPanel /> : <LevelTimePanel startHour={stage.startHour} />}
           </section>
         </div>
       ) : (

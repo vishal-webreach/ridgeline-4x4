@@ -26,6 +26,7 @@ export function GearLever({ wide = false }: { wide?: boolean }) {
   const manual = useGameStore((s) => s.transmission === 'manual')
   const lowRange = useGameStore((s) => s.lowRange)
   const handbrake = useGameStore((s) => s.handbrake)
+  const engine = useGameStore((s) => s.engine)
   const track = useRef<HTMLDivElement>(null)
   const knob = useRef<HTMLDivElement>(null)
   const hint = useRef<HTMLDivElement>(null)
@@ -115,8 +116,8 @@ export function GearLever({ wide = false }: { wide?: boolean }) {
   return (
     <div className={`gearbox ${wide ? 'wide' : ''} ${manual ? 'is-manual' : 'is-auto'}`}>
       <div className="gb-mode">
-        <button className={manual ? '' : 'on'} onClick={() => st().setTransmission('auto')} title="Automatic (T)">AUTO</button>
-        <button className={manual ? 'on' : ''} onClick={() => st().setTransmission('manual')} title="Manual (T)">MANUAL</button>
+        <button data-click className={manual ? '' : 'on'} onClick={() => st().setTransmission('auto')} title="Automatic (T)">AUTO</button>
+        <button data-click className={manual ? 'on' : ''} onClick={() => st().setTransmission('manual')} title="Manual (T)">MANUAL</button>
       </div>
       <div className="gb-body">
         {manual ? (
@@ -137,8 +138,16 @@ export function GearLever({ wide = false }: { wide?: boolean }) {
           </div>
         )}
         <div className="gb-side">
+          <button
+            className={`engine-btn ${engine === 'on' ? 'on good' : engine === 'starting' ? 'on warn' : ''}`}
+            aria-pressed={engine !== 'off'}
+            onClick={() => st().toggleEngine()}
+            title="Engine start / stop (I)"
+          >
+            {engine === 'off' ? 'START' : 'STOP'}<small>{engine === 'on' ? 'RUNNING' : engine === 'starting' ? 'CRANKING' : 'ENGINE'}</small>
+          </button>
           <button className={lowRange ? 'on warn' : ''} onClick={() => st().toggleLowRange()} title="Transfer case (L)">{lowRange ? 'LOW' : 'HIGH'}</button>
-          <button className={handbrake ? 'on red' : ''} aria-pressed={handbrake} onClick={() => st().toggleHandbrake()} title="Handbrake (Space)">(P)<small>{handbrake ? 'ON' : 'OFF'}</small></button>
+          <button data-click className={handbrake ? 'on red' : ''} aria-pressed={handbrake} onClick={() => st().toggleHandbrake()} title="Handbrake (Space)">(P)<small>{handbrake ? 'ON' : 'OFF'}</small></button>
         </div>
       </div>
       <div ref={hint} className="gb-hint" />

@@ -78,6 +78,8 @@ export function GameCanvas() {
       gl={glProps}
       camera={cameraProps}
       onCreated={(state) => {
+        // a dusky sky tone until the lighting sets the real one on the first frame
+        state.gl.domElement.style.backgroundColor = '#3d4d58'
         if (import.meta.env.DEV) Object.assign((window as unknown as { __game: object }).__game, { three: state })
       }}
     >

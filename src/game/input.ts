@@ -78,6 +78,7 @@ export function useKeyboardControls() {
         case 'KeyZ': st.shiftDown(); break
         case 'KeyK': st.toggleCruise(); break
         case 'Space': st.toggleHandbrake(); break
+        case 'KeyI': st.toggleEngine(); break
         case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': {
           const n = Number(e.code.slice(5))
           if (st.transmission === 'manual') st.setGear(n)

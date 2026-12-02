@@ -39,17 +39,17 @@ export function timeOfDayLabel(h: number) {
 const C = {
   fogDay: new Color('#b4cad8'),
   fogGold: new Color('#e0a274'),
-  fogNight: new Color('#16233c'),
+  fogNight: new Color('#070c18'),
   zenDay: new Color('#2f6fb8'),
   zenGold: new Color('#4c5f95'),
-  zenNight: new Color('#070f26'),
+  zenNight: new Color('#02050f'),
   sunDay: new Color('#fff0da'),
   sunLow: new Color('#ffad66'),
   moon: new Color('#9fb6ff'),
   skyDay: new Color('#c4dcf2'),
-  skyNight: new Color('#4a66a0'),
+  skyNight: new Color('#26365c'),
   groundDay: new Color('#5d5538'),
-  groundNight: new Color('#1a2030'),
+  groundNight: new Color('#080b12'),
 }
 
 /**
@@ -71,6 +71,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
   const scene = useThree((s) => s.scene)
   const gl = useThree((s) => s.gl)
   const envSky = useMemo(() => <EnvDome />, [])
+  const cssBg = useRef('')
 
   const stars = useMemo(() => {
     const rand = mulberry32(7)
@@ -121,7 +122,8 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
       } else {
         lightDir.set(0.35, 0.85, -0.4).normalize()
         l.color.copy(C.moon)
-        l.intensity = 1.15 * smooth(0, -0.12, sinEl) * (1 - 0.55 * weather.overcast)
+        // faint moonlight: shapes stay readable, but the road ahead needs the headlights
+        l.intensity = 0.4 * smooth(0, -0.12, sinEl) * (1 - 0.6 * weather.overcast)
       }
       const obj = vehicleRefs.object
       if (obj) obj.getWorldPosition(center)
@@ -138,7 +140,7 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
 
     const h = hemi.current
     if (h) {
-      h.intensity = (0.68 + 0.17 * daylight) * (1 - 0.12 * weather.overcast) + weather.flash * 2.5
+      h.intensity = (0.16 + 0.69 * daylight) * (1 - 0.12 * weather.overcast) + weather.flash * 2.5
       h.color.copy(C.skyNight).lerp(C.skyDay, daylight)
       h.groundColor.copy(C.groundNight).lerp(C.groundDay, daylight)
     }
@@ -159,8 +161,15 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
     skyState.sunColor.copy(C.sunLow).lerp(C.sunDay, smooth(0.02, 0.4, sinEl))
     if (!scene.background || !(scene.background instanceof Color)) scene.background = new Color()
     ;(scene.background as Color).copy(fogColor)
-    if (profile.envMap) scene.environmentIntensity = (0.14 + 0.5 * daylight) * (1 - 0.5 * weather.overcast)
-    gl.toneMappingExposure = 1 + 0.75 * (1 - daylight) + weather.flash * 1.2
+    // the page behind the canvas follows the sky: whenever the browser blanks the 3D view for
+    // a moment (fullscreen, rotating the screen, a resolution change) it shows sky, not black
+    const hex = fogColor.getHexString()
+    if (hex !== cssBg.current) {
+      cssBg.current = hex
+      gl.domElement.style.backgroundColor = `#${hex}`
+    }
+    if (profile.envMap) scene.environmentIntensity = (0.03 + 0.61 * daylight) * (1 - 0.5 * weather.overcast)
+    gl.toneMappingExposure = 1 + 0.2 * (1 - daylight) + weather.flash * 1.2
 
     const starMat = stars.material as PointsMaterial
     starMat.opacity = (1 - smooth(-0.14, 0.04, sinEl)) * (1 - weather.overcast)

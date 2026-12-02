@@ -45,7 +45,6 @@ export function HUD({ touch }: { touch: boolean }) {
       timer: q<HTMLElement>('[data-timer]'),
       togo: q<HTMLElement>('[data-togo]'),
       cp: q<HTMLElement>('[data-cp]'),
-      arrow: q<HTMLElement>('[data-arrow]'),
       psi: q<HTMLElement>('[data-psi]'),
       psiMarker: q<HTMLElement>('[data-psi-marker]'),
       roll: q<SVGGElement>('[data-roll]'),
@@ -97,11 +96,6 @@ export function HUD({ touch }: { touch: boolean }) {
         text('togo', $.togo, S.distanceToGo > 999 ? `${(S.distanceToGo / 1000).toFixed(2)} km to go` : `${Math.round(S.distanceToGo)} m to go`)
         const total = S.checkpoints.length
         text('cp', $.cp, S.next >= total - 1 ? 'FINISH' : `CP ${S.next + 1}/${total - 1}`)
-        const cp = S.checkpoints[S.next]
-        if (cp) {
-          const rel = Math.atan2(cp.x - T.x, cp.z - T.z) - T.heading
-          style('arrow', $.arrow, 'transform', `rotate(${Math.round((-rel * 180) / Math.PI)}deg)`)
-        }
       }
       // tyres
       const P = VEHICLE.tirePressure
@@ -166,7 +160,6 @@ export function HUD({ touch }: { touch: boolean }) {
         </div>
         {stageActive && (
           <div className="pill stage">
-            <span className="arrow" data-arrow><Icon name="arrow" filled /></span>
             <b data-timer>0:00.0</b>
             <small data-togo>— m to go</small>
             <span className="cp" data-cp>CP 1</span>

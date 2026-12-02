@@ -46,6 +46,8 @@ export class Drivetrain {
   private groundOmega = 0
   private low = false
   rpm = E.idleRpm
+  /** ignition: set every step from the game's START / STOP state */
+  engineOn = true
   fuel: number = F.capacity
   shifting = false
   engineTorque = 0
@@ -158,7 +160,8 @@ export class Drivetrain {
    * @returns total torque at the driven wheels (N·m, + = forward)
    */
   update(dt: number, throttleIn: number, wheelOmega: number, groundOmega: number, lowRange: boolean): number {
-    const outOfFuel = this.fuel <= 0
+    // a switched-off engine behaves like one out of fuel: no power, revs fall to zero
+    const outOfFuel = this.fuel <= 0 || !this.engineOn
     this.groundOmega = groundOmega
     this.low = lowRange
     // the clutch bites gradually after every manual shift

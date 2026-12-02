@@ -154,7 +154,7 @@ export function WheelParticles({ count }: { count: number }) {
       sys.load = load
       const heavy = Math.min(1, load * 0.65 + Math.min(1, sys.puff))
       const rev = Math.min(1, telemetry.rpm / VEHICLE.engine.redlineRpm)
-      sys.exh += telemetry.outOfFuel ? 0 : dt * (3.5 + rev * 5 + heavy * 13) * Math.min(1.3, budget / 2)
+      sys.exh += !telemetry.engineOn ? 0 : dt * (3.5 + rev * 5 + heavy * 13) * Math.min(1.3, budget / 2)
       while (sys.exh > 1) {
         sys.exh -= 1
         sys.v.set(-0.6, 0.06, bodyDims(truck).rear - 0.28).applyMatrix4(obj.matrixWorld)

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { generateWorld } from '../environment/worldGen'
 import { getWorld, hasWorld, setCurrentWorld } from '../environment/worldState'
 import { lighting, sessionRules, stageRuntime, telemetry, vehicleCommands, winch, type WeatherType } from './runtime'
-import { engineAudio } from '../audio/EngineAudio'
+import { ENGINE_CATCH, engineAudio } from '../audio/EngineAudio'
 import { resolveTier, isTouchDevice, type QualitySetting, type QualityTier } from './quality'
 import {
   ROAM_STARTS, STAGES, buildRoute, currentLevel, getStage, goalLabel, goalMet, isUnlocked, loadBestTimes, loadProgress, makeCheckpoints,
@@ -54,12 +54,33 @@ export const TIME_FLOWS: { label: string; scale: number }[] = [
   { label: 'Fast ×10', scale: 1 / 6 },
 ]
 
+/** Time of day for levels and free roam: the level's own start time or a fixed choice. */
+export type TimePreset = 'level' | 'morning' | 'noon' | 'evening' | 'night'
+export const TIME_PRESETS: { id: Exclude<TimePreset, 'level'>; label: string; hour: number }[] = [
+  { id: 'morning', label: 'Morning', hour: 7.5 },
+  { id: 'noon', label: 'Noon', hour: 12.5 },
+  { id: 'evening', label: 'Sunset', hour: 17.75 },
+  { id: 'night', label: 'Night', hour: 23 },
+]
+export interface LevelTime {
+  preset: TimePreset
+  /** game hours per real second; 0 = the clock stands still */
+  timeScale: number
+}
+/** The hour a (non-custom) stage starts at with the chosen time setting. */
+export const stageHour = (startHour: number, t: LevelTime) => TIME_PRESETS.find((p) => p.id === t.preset)?.hour ?? startHour
+
 /** Auto throttle: range of the set speed (km/h). */
 export const CRUISE_MIN = 2
 export const CRUISE_MAX = 80
 
 /** Transfer case may only be shifted between HIGH and LOW below this speed. */
 export const LOW_RANGE_MAX_SHIFT_KMH = 8
+
+/** off → starting (cranking, no power yet) → on */
+export type EngineState = 'off' | 'starting' | 'on'
+let engineTimer: ReturnType<typeof setTimeout> | undefined
+const engineHint = () => (isTouchDevice() ? 'Tap START to start the engine' : 'Press I (or START) to start the engine')
 
 export interface Toast {
   id: number
@@ -94,6 +115,8 @@ interface GameState {
   fourWD: boolean
   lowRange: boolean
   handbrake: boolean
+  /** ignition: every stage starts with the engine off */
+  engine: EngineState
   /** every level open, whatever has been finished */
   unlockAll: boolean
   muted: boolean
@@ -115,6 +138,8 @@ interface GameState {
   fpsCap: FpsCap
   showFps: boolean
   custom: CustomRoam
+  /** time of day chosen for levels and free roam */
+  levelTime: LevelTime
   /** bumps whenever a stage (re)starts – remounts the checkpoint gates */
   stageKey: number
 
@@ -124,6 +149,7 @@ interface GameState {
   setFpsCap: (fps: FpsCap) => void
   setShowFps: (on: boolean) => void
   setCustom: (patch: Partial<CustomRoam>) => void
+  setLevelTime: (patch: Partial<LevelTime>) => void
   toggleTransmission: () => void
   toggleCruise: () => void
   setCruiseSpeed: (kmh: number) => void
@@ -135,6 +161,11 @@ interface GameState {
   setSelector: (sel: Selector) => void
   setTransmission: (t: Transmission) => void
   toggleHandbrake: () => void
+  /** START: cranks the engine, which runs once it catches */
+  startEngine: () => void
+  /** STOP: the engine cuts out (with its sound unless `quiet`) */
+  stopEngine: (quiet?: boolean) => void
+  toggleEngine: () => void
   setUnlockAll: (on: boolean) => void
   /** start / cancel choosing an anchor, or release the cable */
   toggleWinch: () => void
@@ -177,7 +208,7 @@ const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<{
       quality: QualitySetting; touch: TouchSetting; muted: boolean; truck: TruckId
-      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; cruiseSpeed: number; steerMode: SteerMode; steerSens: number; unlockAll: boolean; screenMode: ScreenMode
+      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; levelTime: LevelTime; cruiseSpeed: number; steerMode: SteerMode; steerSens: number; unlockAll: boolean; screenMode: ScreenMode
     }>
   } catch {
     return {}
@@ -187,7 +218,7 @@ const persist = (s: GameState) => {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       quality: s.qualitySetting, touch: s.touchSetting, muted: s.muted, truck: s.truckId,
-      transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom, cruiseSpeed: s.cruiseSpeed,
+      transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom, levelTime: s.levelTime, cruiseSpeed: s.cruiseSpeed,
       steerMode: s.steerMode, steerSens: s.steerSens, unlockAll: s.unlockAll, screenMode: s.screenMode,
     }))
   } catch {
@@ -202,13 +233,13 @@ const shiftRefused = (r: ShiftResult, label: string) =>
   r === 'overrev' ? `Too fast for gear ${label}` : r === 'moving' ? `Stop before selecting ${label}` : null
 
 /** Puts the truck at the start of the selected stage and resets the stage clock. */
-function prepareStage(stageId: string, custom: CustomRoam) {
+function prepareStage(stageId: string, custom: CustomRoam, levelTime: LevelTime) {
   const world = getWorld()
   const stage = getStage(stageId)
   const route = buildRoute(world.roads, stage)
   const isCustom = stage.id === 'custom'
-  lighting.hours = isCustom ? custom.hour : stage.startHour
-  lighting.timeScale = isCustom ? custom.timeScale : 1 / 60
+  lighting.hours = isCustom ? custom.hour : stageHour(stage.startHour, levelTime)
+  lighting.timeScale = isCustom ? custom.timeScale : levelTime.timeScale
   lighting.manualHeadlights = null
   setWeather(isCustom ? custom.weather : stage.weather, true)
   sessionRules.infiniteFuel = isCustom && custom.infiniteFuel
@@ -254,6 +285,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   fourWD: true,
   lowRange: false,
   handbrake: false,
+  engine: 'off',
   unlockAll: saved.unlockAll ?? false,
   muted: saved.muted ?? false,
   showHelp: false,
@@ -272,6 +304,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   cruiseSpeed: Math.min(CRUISE_MAX, Math.max(CRUISE_MIN, saved.cruiseSpeed ?? 12)),
   fpsCap: saved.fpsCap ?? 0,
   showFps: saved.showFps ?? false,
+  levelTime: saved.levelTime ?? { preset: 'level', timeScale: 1 / 60 },
   custom: saved.custom ?? { start: 'basecamp', hour: 12, timeScale: 1 / 60, weather: 'clear', infiniteFuel: true, damage: false },
 
   setQuality: (qualitySetting) => {
@@ -295,6 +328,10 @@ export const useGameStore = create<GameState>()((set, get) => ({
     set({ custom: { ...get().custom, ...patch } })
     persist(get())
   },
+  setLevelTime: (patch) => {
+    set({ levelTime: { ...get().levelTime, ...patch } })
+    persist(get())
+  },
   toggleTransmission: () => get().setTransmission(get().transmission === 'auto' ? 'manual' : 'auto'),
   setTransmission: (transmission) => {
     if (transmission === get().transmission) return
@@ -305,7 +342,36 @@ export const useGameStore = create<GameState>()((set, get) => ({
   toggleHandbrake: () => {
     const handbrake = !get().handbrake
     set({ handbrake })
-    get().showToast(handbrake ? 'Handbrake on' : 'Handbrake released')
+    // pulling the handbrake also switches the engine off
+    const cut = handbrake && get().engine !== 'off'
+    if (cut) get().stopEngine(false)
+    get().showToast(handbrake ? (cut ? 'Handbrake on – engine off' : 'Handbrake on') : 'Handbrake released')
+  },
+  startEngine: () => {
+    if (get().engine !== 'off' || get().phase !== 'playing') return
+    if (telemetry.outOfFuel) {
+      get().showToast('No fuel – the engine will not start', 'warn')
+      return
+    }
+    set({ engine: 'starting' })
+    engineAudio.engineStart()
+    clearTimeout(engineTimer)
+    engineTimer = setTimeout(() => {
+      if (get().engine === 'starting') set({ engine: 'on' })
+    }, ENGINE_CATCH * 1000)
+  },
+  stopEngine: (quiet = false) => {
+    clearTimeout(engineTimer)
+    if (get().engine === 'off') return
+    set({ engine: 'off' })
+    if (!quiet) engineAudio.engineStop()
+  },
+  toggleEngine: () => {
+    if (get().engine === 'off') get().startEngine()
+    else {
+      get().stopEngine()
+      get().showToast('Engine off')
+    }
   },
   setUnlockAll: (unlockAll) => {
     unlockRules.all = unlockAll
@@ -338,13 +404,18 @@ export const useGameStore = create<GameState>()((set, get) => ({
   setGear: (gear) => {
     const d = vehicleRefs.controller?.drivetrain
     if (!d) return
-    const why = shiftRefused(d.shiftManual(gear), gear === -1 ? 'R' : String(gear))
+    const before = d.leverGear
+    const r = d.shiftManual(gear)
+    if (r === 'ok' && d.leverGear !== before) engineAudio.gearLever()
+    const why = shiftRefused(r, gear === -1 ? 'R' : String(gear))
     if (why) get().showToast(why, 'warn')
   },
   setSelector: (sel) => {
     const d = vehicleRefs.controller?.drivetrain
     if (!d || d.selector === sel) return
-    const why = shiftRefused(d.select(sel), sel)
+    const r = d.select(sel)
+    if (r === 'ok') engineAudio.gearLever()
+    const why = shiftRefused(r, sel)
     if (why) get().showToast(why, 'warn')
   },
   toggleWinch: () => {
@@ -404,13 +475,15 @@ export const useGameStore = create<GameState>()((set, get) => ({
     engineAudio.start(getTruck(st.truckId).engineSound) // must happen inside the tap / click gesture
     engineAudio.setMuted(st.muted)
     applyTruck(getTruck(st.truckId))
+    get().stopEngine(true)
     set({ cameraMode: 'chase', fourWD: true, lowRange: false, handbrake: false, cruise: false, showHelp: false, toast: null, result: null })
 
     // world already loaded for this quality tier: start immediately
     if (st.worldReady && st.worldTier === st.tier && hasWorld()) {
-      prepareStage(st.stageId, st.custom)
+      prepareStage(st.stageId, st.custom, st.levelTime)
       set({ phase: 'playing', stageKey: get().stageKey + 1 })
       engineAudio.resume()
+      get().showToast(engineHint())
       return
     }
 
@@ -419,7 +492,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
       const world = await generateWorld(st.tier, (p, label) => set({ loadingProgress: p, loadingLabel: label }))
       if (get().phase !== 'loading') return
       setCurrentWorld(world)
-      prepareStage(get().stageId, get().custom)
+      prepareStage(get().stageId, get().custom, get().levelTime)
       set({ stageKey: get().stageKey + 1, worldReady: true, worldTier: st.tier, loadingProgress: 0.9, loadingLabel: 'Compiling shaders and starting physics…' })
     } catch (err) {
       console.error(err)
@@ -431,7 +504,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   sceneReady: () => {
     if (get().phase !== 'loading') return
     set({ phase: 'playing', loadingProgress: 1 })
-    get().showToast(isTouchDevice() ? 'Tap ? for controls' : 'Press H for controls')
+    get().showToast(engineHint())
   },
 
   finishStage: (time) => {
@@ -458,9 +531,11 @@ export const useGameStore = create<GameState>()((set, get) => ({
   },
 
   retryStage: () => {
-    prepareStage(get().stageId, get().custom)
+    get().stopEngine(true)
+    prepareStage(get().stageId, get().custom, get().levelTime)
     set({ phase: 'playing', result: null, cruise: false, lowRange: false, handbrake: false, fourWD: true, stageKey: get().stageKey + 1 })
     engineAudio.resume()
+    get().showToast(engineHint())
   },
 
   nextStage: () => {
@@ -489,6 +564,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
 
   toMainMenu: () => {
     engineAudio.stop()
+    get().stopEngine(true)
     set({ phase: 'menu', worldReady: false, showHelp: false, toast: null, result: null })
   },
 
@@ -583,6 +659,6 @@ export const useGameStore = create<GameState>()((set, get) => ({
   restartVehicle: () => {
     set({ lowRange: false, fourWD: true })
     get().retryStage()
-    get().showToast(stageRuntime.active ? 'Stage restarted' : 'Back at base camp – tank refilled')
+    get().showToast(`${stageRuntime.active ? 'Stage restarted' : 'Back at base camp – tank refilled'} – start the engine`)
   },
 }))

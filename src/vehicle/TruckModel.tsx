@@ -90,7 +90,7 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
     s.rev = smoothTo(s.rev, telemetry.gear === -1 ? 1 : 0, dt)
     s.head = smoothTo(s.head, on ? 1 : 0, dt, 10)
 
-    for (const l of beams.current) if (l) l.intensity = s.head * (headlightCount === 2 ? 170 : 300) * (0.35 + 0.65 * night)
+    for (const l of beams.current) if (l) l.intensity = s.head * (headlightCount === 2 ? 170 : 300) * (0.35 + 1.0 * night)
     truckMaterials.headlight.emissiveIntensity = 0.4 + s.head * 3.2
     truckMaterials.lens.emissiveIntensity = 0.8 + s.head * 6
     truckMaterials.lightbar.emissiveIntensity = 0.4 + s.head * 3

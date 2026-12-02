@@ -1,8 +1,9 @@
 const KEYBOARD: [string, string][] = [
+  ['I', 'Engine START / STOP (every stage starts with the engine off)'],
   ['W / ↑', 'Accelerate'],
   ['S / ↓', 'Brake · reverse when stopped'],
   ['A / D', 'Steer left / right'],
-  ['Space', 'Handbrake on / off'],
+  ['Space', 'Handbrake on / off – putting it on switches the engine off'],
   ['Q / E', 'Air tyres down / pump up'],
   ['F', 'Toggle 4WD / 2WD'],
   ['L', 'Toggle LOW range (below 8 km/h)'],
@@ -27,7 +28,8 @@ const KEYBOARD: [string, string][] = [
 const TOUCH: [string, string][] = [
   ['◀ ▶', 'Steer (left thumb)'],
   ['GAS / BRAKE', 'Pedals (right thumb) · hold BRAKE when stopped to reverse'],
-  ['HB', 'Handbrake: tap on, tap off'],
+  ['START', 'Start / stop the engine (every stage starts with it off)'],
+  ['HB', 'Handbrake: tap on, tap off – putting it on switches the engine off'],
   ['Rotate', 'Play vertically or horizontally (also in Settings → Graphics)'],
   ['WINCH', 'Choose front or rear, tap a marker to hook up, then IN / OUT'],
   ['Steering', 'Buttons, wheel, slider or tilt – choose in Settings → Driving'],
