@@ -12,6 +12,7 @@ import { Speedometer } from './Speedometer'
 import { MissionPanel } from './MissionPanel'
 import { WinchPanel } from './WinchPanel'
 import { CameraMenu } from './CameraMenu'
+import { MiniMap } from './MiniMap'
 import { weather } from '../game/runtime'
 import { perf } from '../game/perf'
 import { WEATHER_LABELS } from '../game/weather'
@@ -31,6 +32,7 @@ export function HUD({ touch }: { touch: boolean }) {
   const phase = useGameStore((s) => s.phase)
   const stageKey = useGameStore((s) => s.stageKey)
   const showFps = useGameStore((s) => s.showFps)
+  const showMap = useGameStore((s) => s.showMap)
   const root = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -146,8 +148,10 @@ export function HUD({ touch }: { touch: boolean }) {
         <button className="icon-btn" onClick={() => store().recoverVehicle()} title="Recover (R)"><Icon name="recover" /></button>
         <button className="icon-btn" onClick={() => store().toggleMute()} title="Sound (M)"><Icon name={muted ? 'mute' : 'sound'} /></button>
         <RotateButton />
+        <button className={`icon-btn ${showMap ? 'on' : ''}`} onClick={() => store().toggleMap()} title="Mini map (Tab)"><Icon name="map" /></button>
         <button className="icon-btn" onClick={() => store().toggleHelp()} title="Controls (H)"><Icon name="help" /></button>
       </div>
+      <MiniMap touch={touch} />
 
       {/* top-centre: clock + stage */}
       <div className="hud-tc">

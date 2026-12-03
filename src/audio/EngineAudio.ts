@@ -36,7 +36,7 @@ const LOAD_PITCH = 1.37
 const START_CATCH = 0.9
 export const ENGINE_CATCH = START_CATCH
 /** Volumes of the recorded effects (1 = as loud as the built-in sounds) */
-const VOL = { shift: 0.35, lowRange: 0.3, click: 0.35 }
+const VOL = { shift: 0.35, autoShift: 0.22, lowRange: 0.3, click: 0.35 }
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const smooth = (a: number, b: number, v: number) => {
@@ -194,6 +194,8 @@ class EngineAudio {
   private load = 0
   private lastGear = 1
   private lastShifting = false
+  /** context time of the last gearbox sound, so one shift makes one sound */
+  private shiftSoundAt = -10
   private lastLow = false
   private lastAttached = false
   private started = false
@@ -511,6 +513,7 @@ class EngineAudio {
     this.leverAt = this.ctx.currentTime
     if (buffers.has('rec-shift')) this.shot('rec-shift', VOL.shift * this.mix.gearbox, 0.95 + Math.random() * 0.1)
     else this.shot('clunk0', 0.4 * this.mix.gearbox, 0.9 + Math.random() * 0.2)
+    this.shiftSoundAt = this.ctx.currentTime
   }
 
   /** START pressed: the starter cranks (the store gives the truck power after ENGINE_CATCH seconds). */
@@ -629,7 +632,14 @@ class EngineAudio {
     // gearbox & transfer case
     // the gearbox engaging (automatic shifts too); a lever the driver just moved has already made its sound
     const leverJustMoved = now - this.leverAt < 0.6
-    if ((T.gear !== this.lastGear || (T.shifting && !this.lastShifting)) && !leverJustMoved && alive) this.shot('clunk0', 0.28 * mix.gearbox, 0.9 + Math.random() * 0.2)
+    // automatic shifts (and a manual gear engaging) use the recorded gear-shift sound too, a little quieter;
+    // a shift that starts and then engages makes one sound, not two
+    const gearboxMoved = T.gear !== this.lastGear || (T.shifting && !this.lastShifting)
+    if (gearboxMoved && !leverJustMoved && alive && now - this.shiftSoundAt > 0.5) {
+      this.shiftSoundAt = now
+      if (buffers.has('rec-shift')) this.shot('rec-shift', VOL.autoShift * mix.gearbox, 0.95 + Math.random() * 0.1)
+      else this.shot('clunk0', 0.28 * mix.gearbox, 0.9 + Math.random() * 0.2)
+    }
     if (lowRange !== this.lastLow) {
       if (buffers.has('rec-shift')) this.shot('rec-shift', VOL.lowRange * mix.gearbox, 0.8)
       else this.shot('clunk1', 0.6 * mix.gearbox, 0.8)

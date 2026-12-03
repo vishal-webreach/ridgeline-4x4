@@ -282,6 +282,25 @@ export const ROADS: RoadDef[] = [
       [316, 24], [316, -24], [318, -74], [331, -90], [344, -74], [344, -24], [343, 26], [352, 52],
     ],
   },
+  {
+    // Ridgeline Traverse: from the top of Wolf Pass along the southern and eastern walls to the
+    // Copper Wall hairpin, zigzagging up and down the wall face the whole way: no flat, no straight
+    id: 'ridgeline',
+    kind: 'rocky',
+    closed: false,
+    halfWidth: 2.7,
+    shoulder: 3.2,
+    smoothWindow: 1,
+    maxGrade: 0.48,
+    roughness: 0.95,
+    rocks: 0.8,
+    meander: { amp: 1.4, wave: 32 },
+    control: [
+      [40, -352], [80, -356], [118, -348], [136, -326], [140, -300], [160, -292], [180, -310], [196, -340], [222, -354],
+      [250, -346], [262, -318], [280, -300], [304, -306], [320, -330], [344, -338], [352, -310], [334, -282], [310, -262],
+      [304, -236], [322, -214], [348, -200], [352, -170], [334, -146], [314, -128], [318, -104], [331, -90],
+    ],
+  },
 ]
 
 /** Hand-placed driving challenges. */
@@ -474,6 +493,21 @@ export const TRAIL_FEATURES: Record<string, TrailFeature[]> = {
     { from: 0.5, to: 0.56, type: 'rubble' },
     { from: 0.63, to: 0.69, type: 'ledge' },
     { from: 0.78, to: 0.84, type: 'twist' },
+  ],
+  // steep humps all along, with rock work in between
+  ridgeline: [
+    { from: 0.03, to: 0.1, type: 'hump' },
+    { from: 0.12, to: 0.16, type: 'ledge' },
+    { from: 0.18, to: 0.26, type: 'hump' },
+    { from: 0.28, to: 0.32, type: 'twist' },
+    { from: 0.34, to: 0.42, type: 'hump' },
+    { from: 0.44, to: 0.48, type: 'camber' },
+    { from: 0.5, to: 0.58, type: 'hump' },
+    { from: 0.6, to: 0.64, type: 'rubble' },
+    { from: 0.66, to: 0.74, type: 'hump' },
+    { from: 0.76, to: 0.8, type: 'ledge' },
+    { from: 0.82, to: 0.9, type: 'hump' },
+    { from: 0.92, to: 0.96, type: 'twist' },
   ],
   copper: [
     { from: 0.06, to: 0.15, type: 'hump' },

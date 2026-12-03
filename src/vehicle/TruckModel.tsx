@@ -1,10 +1,12 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, CanvasTexture, Color, Object3D, Sprite, SpriteMaterial, Vector3, type Group, type PointLight, type SpotLight } from 'three'
-import { buildTruck } from './truckGeometry'
+import { buildInterior, buildTruck, driverSeat } from './truckGeometry'
 import { applyLook, materialFor, paintMaterial, truckMaterials } from './materials'
 import type { TruckSpec } from './trucks'
 import { lighting, telemetry } from '../game/runtime'
+import { useGameStore } from '../game/store'
+import { VEHICLE } from './vehicleConfig'
 
 const NO_SHADOW = new Set(['glass', 'headlight', 'lens', 'amber', 'taillight', 'reverse', 'lightbar', 'bedLiner', 'plate'])
 
@@ -44,6 +46,11 @@ const smoothTo = (a: number, b: number, dt: number, k = 18) => a + (b - a) * (1 
  */
 export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec; headlightCount: 1 | 2; rimLight: boolean }) {
   const visual = useMemo(() => buildTruck(spec), [spec])
+  // the cab interior exists only while the driver's view is on (no cost in the other views)
+  const inside = useGameStore((s) => s.cameraMode === 'driver')
+  const interior = useMemo(() => (inside ? buildInterior(spec) : null), [inside, spec])
+  const seat = useMemo(() => driverSeat(spec), [spec])
+  const steeringWheel = useRef<Group>(null)
   useLayoutEffect(() => applyLook(spec.look), [spec])
   const root = useRef<Group>(null)
   const beams = useRef<(SpotLight | null)[]>([])
@@ -106,6 +113,8 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
       t.color.copy(tmp.red).lerp(tmp.white, white / Math.max(0.001, red + white))
     }
     if (rim.current) rim.current.intensity = 16 * night
+    // the steering wheel turns with the front wheels (+ = left, anticlockwise for the driver)
+    if (steeringWheel.current) steeringWheel.current.rotation.z = (telemetry.steer / VEHICLE.steering.maxAngle) * 2.4
     // the body keeps a little light of its own at night, so it never turns into a silhouette
     for (const m of lifted) m.emissiveIntensity = 0.2 * night
 
@@ -139,8 +148,24 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
           material={materialFor(mat, spec.paint, spec.trim)}
           castShadow={!NO_SHADOW.has(mat)}
           receiveShadow={mat === 'paint' || mat === 'trim'}
+          // from the driver's seat the tinted glass would black out the windshield
+          visible={!(inside && mat === 'glass')}
         />
       ))}
+      {interior && (
+        <group>
+          {interior.parts.map(({ mat, geometry }) => (
+            <mesh key={`in-${mat}`} geometry={geometry} material={materialFor(mat, spec.paint, spec.trim)} />
+          ))}
+          <group position={seat.wheel} rotation={[Math.PI + seat.tilt, 0, 0]}>
+            <group ref={steeringWheel}>
+              {interior.wheel.map(({ mat, geometry }) => (
+                <mesh key={`sw-${mat}`} geometry={geometry} material={materialFor(mat, spec.paint, spec.trim)} />
+              ))}
+            </group>
+          </group>
+        </group>
+      )}
       {[...glows.tails, glows.stop, ...glows.reverses, ...glows.heads, ...(glows.bar ? [glows.bar] : [])].map((g, i) => (
         <primitive key={`g${i}`} object={g} />
       ))}

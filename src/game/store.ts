@@ -16,11 +16,18 @@ import { SELECTORS, type Selector, type ShiftResult } from '../vehicle/Drivetrai
 import { VEHICLE } from '../vehicle/vehicleConfig'
 
 export type Phase = 'menu' | 'select' | 'loading' | 'playing' | 'paused' | 'results'
-export type CameraMode = 'chase' | 'far' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
-export const CAMERA_MODES: CameraMode[] = ['chase', 'far', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic']
+export type CameraMode =
+  | 'chase' | 'far' | 'trail' | 'low' | 'spotter' | 'driver' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
+export const CAMERA_MODES: CameraMode[] = [
+  'chase', 'far', 'trail', 'low', 'spotter', 'driver', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic',
+]
 export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Chase cam',
   far: 'Chase far',
+  trail: 'Hill view',
+  low: 'Low chase',
+  spotter: 'Spotter (front)',
+  driver: 'Driver (inside)',
   hood: 'Hood cam',
   roof: 'Roof cam',
   bumper: 'Bumper cam',
@@ -137,6 +144,8 @@ interface GameState {
   cruiseSpeed: number
   fpsCap: FpsCap
   showFps: boolean
+  /** mini map in the driving view */
+  showMap: boolean
   custom: CustomRoam
   /** time of day chosen for levels and free roam */
   levelTime: LevelTime
@@ -148,6 +157,7 @@ interface GameState {
   setStage: (id: string) => void
   setFpsCap: (fps: FpsCap) => void
   setShowFps: (on: boolean) => void
+  toggleMap: () => void
   setCustom: (patch: Partial<CustomRoam>) => void
   setLevelTime: (patch: Partial<LevelTime>) => void
   toggleTransmission: () => void
@@ -208,7 +218,7 @@ const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<{
       quality: QualitySetting; touch: TouchSetting; muted: boolean; truck: TruckId
-      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; custom: CustomRoam; levelTime: LevelTime; cruiseSpeed: number; steerMode: SteerMode; steerSens: number; unlockAll: boolean; screenMode: ScreenMode
+      transmission: Transmission; fpsCap: FpsCap; showFps: boolean; showMap: boolean; custom: CustomRoam; levelTime: LevelTime; cruiseSpeed: number; steerMode: SteerMode; steerSens: number; unlockAll: boolean; screenMode: ScreenMode
     }>
   } catch {
     return {}
@@ -218,7 +228,7 @@ const persist = (s: GameState) => {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       quality: s.qualitySetting, touch: s.touchSetting, muted: s.muted, truck: s.truckId,
-      transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, custom: s.custom, levelTime: s.levelTime, cruiseSpeed: s.cruiseSpeed,
+      transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, showMap: s.showMap, custom: s.custom, levelTime: s.levelTime, cruiseSpeed: s.cruiseSpeed,
       steerMode: s.steerMode, steerSens: s.steerSens, unlockAll: s.unlockAll, screenMode: s.screenMode,
     }))
   } catch {
@@ -304,6 +314,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   cruiseSpeed: Math.min(CRUISE_MAX, Math.max(CRUISE_MIN, saved.cruiseSpeed ?? 12)),
   fpsCap: saved.fpsCap ?? 0,
   showFps: saved.showFps ?? false,
+  showMap: saved.showMap ?? true,
   levelTime: saved.levelTime ?? { preset: 'level', timeScale: 1 / 60 },
   custom: saved.custom ?? { start: 'basecamp', hour: 12, timeScale: 1 / 60, weather: 'clear', infiniteFuel: true, damage: false },
 
@@ -322,6 +333,10 @@ export const useGameStore = create<GameState>()((set, get) => ({
   },
   setShowFps: (showFps) => {
     set({ showFps })
+    persist(get())
+  },
+  toggleMap: () => {
+    set({ showMap: !get().showMap })
     persist(get())
   },
   setCustom: (patch) => {

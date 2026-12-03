@@ -212,6 +212,13 @@ export const STAGES: StageDef[] = [
     mission: { title: 'Expedition', brief: 'One truck, one tank, every kind of ground there is.', goals: [{ kind: 'time', pace: 1.2 }, { kind: 'damage', max: 0.8 }] },
   },
   {
+    id: 'ridgerunner', level: 25, name: 'Ridge Runner', region: 'Wolf Pass · Ridgeline Traverse · Copper Wall',
+    description: 'Mountains only, start to finish: up every hairpin of Wolf Pass, along the whole Ridgeline Traverse over the southern and eastern walls, and up the last switchbacks of Copper Wall. Not one flat, straight stretch.',
+    difficulty: 'Extreme', startHour: 9, psi: 12, weather: 'clear', tags: ['Mountain only', 'Longest', 'Hairpins'],
+    route: [{ road: 'wolf', from: [0, -176], to: [40, -352] }, { road: 'ridgeline', from: [40, -352], to: [331, -90] }, { road: 'copper', from: [331, -90], to: [352, 52] }],
+    mission: { title: 'Ridge patrol', brief: 'Check every mile of the high ridge road for rock falls. It never stops climbing or dropping.', goals: [{ kind: 'recover', max: 2 }, { kind: 'time', pace: 1.1 }] },
+  },
+  {
     id: 'free',
     name: 'Free Roam',
     region: 'Whole valley',
@@ -311,7 +318,7 @@ export const CHAPTERS: { title: string; from: number; to: number }[] = [
   { title: 'Chapter 2 · High country', from: 6, to: 10 },
   { title: 'Chapter 3 · Long nights', from: 11, to: 14 },
   { title: 'Chapter 4 · The walls', from: 15, to: 19 },
-  { title: 'Chapter 5 · Expeditions', from: 20, to: 24 },
+  { title: 'Chapter 5 · Expeditions', from: 20, to: 25 },
 ]
 
 export const LEVELS = STAGES.filter((s) => s.level !== undefined)
@@ -354,6 +361,8 @@ export const ROAM_STARTS: RoamStart[] = [
   { id: 'falcon', name: 'Falcon Pass trail', road: 'falcon', frac: 0.03 },
   { id: 'granite', name: 'Granite Wall trail', road: 'granite', frac: 0.03 },
   { id: 'copper', name: 'Copper Wall trail', road: 'copper', frac: 0.03 },
+  { id: 'ridgeline', name: 'Ridgeline Traverse (west end)', road: 'ridgeline', frac: 0.02 },
+  { id: 'ridgelineeast', name: 'Ridgeline Traverse (east end)', road: 'ridgeline', frac: 0.98 },
   { id: 'ridge', name: 'Ridge Summit', road: 'summit', frac: 0.96 },
   { id: 'eagletop', name: 'Top of Eagle Peak', road: 'eagle', frac: 0.97 },
   { id: 'widowtop', name: "Top of Widow's Peak", road: 'widow', frac: 0.97 },

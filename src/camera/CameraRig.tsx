@@ -4,6 +4,7 @@ import { useRapier } from '@react-three/rapier'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
 import { useGameStore, type CameraMode } from '../game/store'
 import { bodyDims, useTruckSpec, type TruckSpec } from '../vehicle/trucks'
+import { driverSeat } from '../vehicle/truckGeometry'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { getWorld } from '../environment/worldState'
 import { sampleHeight } from '../environment/terrainGenerator'
@@ -17,13 +18,24 @@ const dampAngle = (a: number, b: number, lambda: number, dt: number) => a + wrap
 
 const CHASE = { pitch: 0.3, distance: 9.5, minDist: 4, maxDist: 26, height: 1.4 }
 
-/** Third-person views: extra yaw, base pitch, distance factor. */
-const FOLLOW: Partial<Record<CameraMode, { yaw: number; pitch: number; dist: number }>> = {
-  chase: { yaw: 0, pitch: CHASE.pitch, dist: 1 },
-  far: { yaw: 0, pitch: 0.34, dist: 1.75 },
-  side: { yaw: Math.PI / 2, pitch: 0.16, dist: 0.9 },
-  top: { yaw: 0, pitch: 1.32, dist: 1.8 },
-  orbit: { yaw: 0, pitch: CHASE.pitch, dist: 1 },
+/**
+ * Third-person views: extra yaw, base pitch, distance factor, how much the view
+ * follows the slope (on a climb the camera drops behind and looks up the hill,
+ * on a descent it rises to see down the road), and how far ahead of the truck
+ * it looks (metres).
+ */
+const FOLLOW: Partial<Record<CameraMode, { yaw: number; pitch: number; dist: number; slope: number; ahead: number }>> = {
+  chase: { yaw: 0, pitch: CHASE.pitch, dist: 1, slope: 0.45, ahead: 1.5 },
+  far: { yaw: 0, pitch: 0.34, dist: 1.75, slope: 0.45, ahead: 2 },
+  // hill view: high behind, looking well ahead along the trail, strongly slope-aware
+  trail: { yaw: 0, pitch: 0.5, dist: 1.4, slope: 0.95, ahead: 8 },
+  // low behind the rear bumper: sees the crest and the sky line on climbs
+  low: { yaw: 0, pitch: 0.05, dist: 0.72, slope: 0.6, ahead: 3 },
+  // in front of the truck looking back at it, like a spotter guiding over rocks
+  spotter: { yaw: Math.PI, pitch: 0.22, dist: 0.95, slope: 0, ahead: 0 },
+  side: { yaw: Math.PI / 2, pitch: 0.16, dist: 0.9, slope: 0, ahead: 0 },
+  top: { yaw: 0, pitch: 1.32, dist: 1.8, slope: 0, ahead: 0 },
+  orbit: { yaw: 0, pitch: CHASE.pitch, dist: 1, slope: 0, ahead: 0 },
 }
 
 /** Cameras bolted to the truck: position, yaw (0 = forward), downward pitch, fov. */
@@ -35,6 +47,11 @@ function mountFor(mode: CameraMode, t: TruckSpec): { x: number; y: number; z: nu
     case 'bumper': return { x: 0, y: 0.62, z: d.front + 0.42, yaw: 0, pitch: 0.04, fov: 78 }
     case 'wheel': return { x: t.track / 2 + 0.85, y: 0.5, z: t.frontAxle - 2.1, yaw: -0.2, pitch: 0.1, fov: 66 }
     case 'rear': return { x: 0, y: 1.0, z: d.rear - 0.45, yaw: Math.PI, pitch: 0.14, fov: 76 }
+    // from the driver's seat: dashboard, steering wheel and the hood ahead
+    case 'driver': {
+      const s = driverSeat(t)
+      return { x: s.x, y: s.eyeY, z: s.eyeZ, yaw: 0, pitch: 0.12, fov: 75 }
+    }
     default: return null
   }
 }
@@ -71,11 +88,15 @@ export function CameraRig() {
     cinePos: new Vector3(),
     cineValid: false,
     cineBlocked: 0,
+    /** the truck's smoothed nose-up angle (radians), for the slope-aware views */
+    slope: 0,
   })
   const v = useMemo(
     () => ({
       target: new Vector3(),
       look: new Vector3(),
+      /** where the follow cameras point: the truck, or a spot on the trail ahead of it */
+      aim: new Vector3(),
       dir: new Vector3(),
       fwd: new Vector3(),
       desired: new Vector3(),
@@ -189,6 +210,7 @@ export function CameraRig() {
       s.initialised = true
     }
     s.heading = dampAngle(s.heading, heading, 3.2, dt)
+    s.slope = damp(s.slope, Math.asin(clamp(v.fwd.y, -1, 1)), 2.2, dt)
     const now = performance.now() / 1000
 
     if (mount) {
@@ -243,12 +265,23 @@ export function CameraRig() {
 
     // chase / orbit
     const view = FOLLOW[mode] ?? FOLLOW.chase!
+    // the camera stays placed around the truck, but points a little ahead along the trail,
+    // following the ground there (down a descent, up a climb)
+    v.aim.copy(v.look)
+    if (view.ahead > 0) {
+      v.fwd.y = 0
+      v.fwd.normalize()
+      const ax = v.target.x + v.fwd.x * view.ahead
+      const az = v.target.z + v.fwd.z * view.ahead
+      const groundAhead = sampleHeight(terrain, ax, az) + CHASE.height * 0.7
+      v.aim.set(ax, v.look.y + (groundAhead - v.look.y) * 0.6, az)
+    }
     if (mode !== 'orbit' && !s.dragging && now - s.lastInput > 1.6) {
       s.userYaw = damp(s.userYaw, 0, 1.8, dt)
       s.userPitch = damp(s.userPitch, 0, 1.2, dt)
     }
     const yaw = mode === 'orbit' ? s.orbitYaw : s.heading + Math.PI + view.yaw + s.userYaw
-    const pitch = clamp(view.pitch + s.userPitch, -0.15, 1.45)
+    const pitch = clamp(view.pitch - s.slope * view.slope + s.userPitch, -0.15, 1.45)
     v.dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
 
     // collision avoidance: pull the camera in front of anything between it and the truck
@@ -269,7 +302,7 @@ export function CameraRig() {
     const ground = sampleHeight(terrain, v.desired.x, v.desired.z) + 0.6
     if (v.desired.y < ground) v.desired.y = ground
     camera.position.copy(v.desired)
-    camera.lookAt(v.look)
+    camera.lookAt(v.aim)
     const speedFov = 58 + clamp(Math.abs(telemetry.speedKmh) / 120, 0, 1) * 12 + Math.max(0, 1 - camera.aspect) * 26
     camera.fov = damp(camera.fov, speedFov, 3, dt)
     camera.updateProjectionMatrix()

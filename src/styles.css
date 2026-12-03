@@ -294,6 +294,9 @@ kbd {
 .tbtn.on.warn { background: var(--accent); color: #241605; }
 .touch-steer { position: absolute; left: calc(1.2rem + var(--safe-l)); bottom: calc(1.2rem + var(--safe-b)); display: flex; gap: 1rem; }
 .tbtn.steer { width: 6.4rem; height: 6.4rem; border-radius: 50%; font-size: 2.6rem; }
+/* a larger, invisible touch area around the steering buttons and pedals, so a thumb a little off still counts */
+.touch-ui .tbtn.steer, .touch-ui .tbtn.pedal { position: relative; overflow: visible; }
+.touch-ui .tbtn.steer::after, .touch-ui .tbtn.pedal::after { content: ''; position: absolute; inset: -0.5rem; border-radius: inherit; }
 .touch-pedals { position: absolute; right: calc(1.2rem + var(--safe-r)); bottom: calc(1.2rem + var(--safe-b)); display: flex; gap: 0.8rem; align-items: flex-end; }
 .tbtn.pedal { width: 5.6rem; height: 8.4rem; border-radius: 1.1rem; font-size: 0.95rem; }
 .tbtn.pedal.gas { height: 9.6rem; border-color: rgba(95, 194, 126, 0.7); }
@@ -391,6 +394,18 @@ kbd {
 }
 
 /* ------------------------------------------------------------------ auto throttle */
+/* ------------------------------------------------------------------ mini map */
+.minimap {
+  position: absolute; top: calc(4.4rem + var(--safe-t)); right: calc(0.8rem + var(--safe-r)); width: 10rem; height: 10rem;
+  border-radius: 50%; pointer-events: none;
+  border: 2px solid rgba(255, 255, 255, 0.3); background: rgba(12, 16, 14, 0.55); box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.45);
+}
+@media (max-width: 1100px) {
+  .hud.desktop .minimap { top: calc(7.6rem + var(--safe-t)); }
+}
+/* phones and tablets: placed by MiniMap itself in the free space under the gauges on the left */
+.hud.touch .minimap { right: auto; left: calc(0.8rem + var(--safe-l)); top: calc(12rem + var(--safe-t)); width: 8rem; height: 8rem; }
+
 .cruise { position: absolute; top: calc(0.8rem + var(--safe-t)); right: calc(0.8rem + var(--safe-r)); display: flex; align-items: center; gap: 0.45rem; padding: 0.45rem 0.6rem; pointer-events: auto; }
 .cruise.on { border-color: var(--good); box-shadow: 0 0 1rem rgba(95, 194, 126, 0.35); }
 .cruise button { appearance: none; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(0, 0, 0, 0.35); color: var(--text); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: 0.55rem; height: 2.4rem; font: 900 0.8rem var(--font); }
