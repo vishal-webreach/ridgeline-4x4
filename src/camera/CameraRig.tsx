@@ -8,7 +8,7 @@ import { driverSeat } from '../vehicle/truckGeometry'
 import { vehicleRefs } from '../vehicle/vehicleRefs'
 import { getWorld } from '../environment/worldState'
 import { sampleHeight } from '../environment/terrainGenerator'
-import { telemetry } from '../game/runtime'
+import { claimedPointers, telemetry } from '../game/runtime'
 import { FoliageIndex } from './FoliageIndex'
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
@@ -116,6 +116,8 @@ export function CameraRig() {
     const pointers = new Map<number, { x: number; y: number }>()
     let pinch = 0
     const onDown = (e: PointerEvent) => {
+      // a finger the touch controls took (it landed just beside a pedal) is not a camera drag
+      if (claimedPointers.has(e.pointerId)) return
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       el.setPointerCapture(e.pointerId)
       s.dragging = pointers.size === 1

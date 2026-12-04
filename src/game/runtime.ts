@@ -115,6 +115,13 @@ export const touchInput = {
   horn: false,
 }
 
+/**
+ * Pointers held by a pedal or steering button of the touch controls, including
+ * fingers that landed just beside one. The camera ignores them, so pressing the
+ * gas never also swings the view.
+ */
+export const claimedPointers = new Set<number>()
+
 export type WeatherType = 'clear' | 'fog' | 'rain' | 'storm'
 
 /** Current weather. `type` is the target; the numbers ease toward it. */
