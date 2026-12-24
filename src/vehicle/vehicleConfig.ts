@@ -106,7 +106,7 @@ export const VEHICLE = {
     /** [rpm, N·m] */
     torqueCurve: BASE_TORQUE_CURVE.map((p) => [...p]) as [number, number][],
     /** friction / compression braking torque at redline */
-    engineBrakeTorque: 62,
+    engineBrakeTorque: 115,
     responsiveness: 5,
     /** how quickly torque builds when the throttle opens (1/s) – boost, intake and driveline wind-up */
     torqueRise: 3.2,
@@ -120,7 +120,7 @@ export const VEHICLE = {
     ratios: [0, 7.0, 3.9, 2.45, 1.65, 1.2],
     finalDrive: BASE_FINAL_DRIVE,
     /** governed top speed */
-    topSpeedKmh: 85,
+    topSpeedKmh: 55,
     lowRange: 2.72,
     efficiency: 0.88,
     shiftTime: 0.55,
@@ -144,17 +144,52 @@ export const VEHICLE = {
    * is held back: hills, mud and obstacles always get the force they need.
    */
   launch: {
-    perGear: [0, 1.15, 1.0, 0.82, 0.65, 0.5],
-    reverse: 0.8,
+    perGear: [0, 0.62, 0.52, 0.42, 0.34, 0.28],
+    reverse: 0.5,
     lowRange: 0.75,
     /** engine tune of the fitted truck */
     scale: 1,
     /** extra force (m/s²) that builds up when the truck is stuck against something */
-    stuckPush: 6,
+    stuckPush: 2.2,
+    /**
+     * On a climb the truck gathers speed more slowly: the launch rate is cut by this
+     * much per unit of uphill slope (sine), down to `climbMin` of it.
+     */
+    climbCut: 2.4,
+    climbMin: 0.25,
+    /**
+     * Engine power that reaches the tyres (kW, × the truck's engine tune). Pulling
+     * force can never exceed power ÷ speed, so a truck crawls up a steep hill or over
+     * rocks slowly instead of charging up at speed. Below `powerMinSpeed` (m/s) the
+     * full force stays available, so it can still start off on any slope.
+     */
+    powerKW: 58,
+    powerMinSpeed: 2.5,
+  },
+
+  /**
+   * Downhill control. With the foot off the gas on a descent the brakes hold the
+   * truck near a walking-to-trail pace, and the brakes always step in above the
+   * governed speed, so a long hill can never run away with the truck.
+   */
+  descent: {
+    /** nose-down slope (sine) where the assist starts: ≈ 3° */
+    minSlope: 0.05,
+    /** coasting speed it holds (km/h) in HIGH and LOW range, and in reverse */
+    coastKmh: 22,
+    coastLowKmh: 8,
+    coastReverseKmh: 7,
+    /** km/h over the target for full assist braking, and the strongest it brakes (0..1) */
+    band: 10,
+    maxBrake: 0.65,
+    /** km/h over the governed top speed (or the range / reverse limit) before the brakes catch it */
+    overspeed: 3,
+    lowMaxKmh: 22,
+    reverseMaxKmh: 16,
   },
 
   /** Accelerator pedal: how fast it can travel (1/s). A key press sinks the pedal progressively. */
-  pedal: { rise: 0.55, fall: 3.5, bite: 0.1 },
+  pedal: { rise: 0.4, fall: 3.5, bite: 0.08 },
 
   /** Traction control: integral throttle trim that holds wheelspin near slipThreshold. */
   tractionControl: { enabled: true, slipThreshold: 0.12, dropRate: 4, recoverRate: 1.6, minThrottle: 0.15 },

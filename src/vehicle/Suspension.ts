@@ -90,7 +90,8 @@ export function suspensionForce(wheel: WheelState, dt: number): number {
   // digressive dampers: firm for body movement, but they blow off on sharp hits,
   // so a rock edge no longer kicks the truck into the air
   const v = Math.abs(velocity)
-  const f0 = velocity > 0 ? S.bumpDamping * digress(v, 0.45, 0.22) : -S.reboundDamping * digress(v, 0.7, 0.5)
+  // (the knees sit above the speed of the body bobbing on its springs, so that is always fully damped)
+  const f0 = velocity > 0 ? S.bumpDamping * digress(v, 0.7, 0.3) : -S.reboundDamping * digress(v, 1.1, 0.55)
   let f = S.stiffness * compression + f0
   if (wheel.rawLength < S.bumpStopLength) {
     const into = S.bumpStopLength - wheel.rawLength

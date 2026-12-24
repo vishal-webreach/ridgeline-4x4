@@ -48,6 +48,8 @@ export class Drivetrain {
   rpm = E.idleRpm
   /** ignition: set every step from the game's START / STOP state */
   engineOn = true
+  /** rolling down a hill: the automatic holds its gear when coasting, for engine braking */
+  descending = false
   fuel: number = F.capacity
   shifting = false
   engineTorque = 0
@@ -247,7 +249,8 @@ export class Drivetrain {
       return
     }
     // in LOW range hold the gear while coasting for engine-braked descents
-    const holdForDescent = lowRange && throttle < 0.1 && this.rpm < E.redlineRpm
+    // (in HIGH range too when rolling down a hill)
+    const holdForDescent = (lowRange || this.descending) && throttle < 0.1 && this.rpm < E.redlineRpm
     if (this.gear < maxGear && rpmIn(this.gear) > up && !holdForDescent) this.beginShift(this.gear + 1)
     else if (this.gear > 1 && rpmIn(this.gear) < down && rpmIn(this.gear - 1) < up * 0.85) this.beginShift(this.gear - 1)
   }

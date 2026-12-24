@@ -77,6 +77,8 @@ export class VehicleController {
   private com = new Vector3()
   private hbDrag = 0
   private slope = 0
+  /** foot-off-the-gas descent control and the over-speed brakes are acting */
+  private descentBrake = 0
   private stuckTime = 0
   private push = 0
   private gearHint = 0
@@ -176,7 +178,10 @@ export class VehicleController {
       this.cv.set(v.x, v.y, v.z)
       this.steeredForward(w.steerAngle, this.wheelFwd)
       const c = this.contacts[i]
-      const brakeForce = this.brake * (w.cfg.front ? BR.front : BR.rear)
+      const baseBrake = w.cfg.front ? BR.front : BR.rear
+      let brakeForce = this.brake * baseBrake
+      // descent / over-speed brakes: ABS-limited just below the tyre's grip so the wheel keeps turning
+      if (this.descentBrake > 0.01) brakeForce = Math.max(brakeForce, Math.min(this.descentBrake * baseBrake, w.surfaceMu * VEHICLE.tire.grip * w.force * 0.85))
       prepareContact(w, this.cv, this.wheelFwd, { dt, mass, brakeForce, handbrake: this.handbrake, gravity: this.gravity }, c)
       w.locked = isLocking(c, this.handbrake) && (!driven.includes(w) || this.throttle < 0.05 || (this.handbrake && c.rear))
     }
@@ -324,8 +329,13 @@ export class VehicleController {
     for (const w of this.wheels) if (w.grounded) drag += w.surfaceRolling * w.force
     const A = VEHICLE.aero
     drag += 0.5 * A.airDensity * A.dragArea * speed * speed
-    const rate = (gear === -1 ? L.reverse : L.perGear[gear]) * L.scale * (lowRange ? L.lowRange : 1)
-    const force = mass * (rate * this.throttle + L.stuckPush * this.push) + mass * -this.gravity.y * this.slope * dir + drag
+    // uphill the truck gathers speed slowly (it still gets the force to hold its own on the slope)
+    const climb = Math.max(0, this.slope * dir)
+    const rate = (gear === -1 ? L.reverse : L.perGear[gear]) * L.scale * (lowRange ? L.lowRange : 1) * clamp(1 - climb * L.climbCut, L.climbMin, 1)
+    let force = mass * (rate * this.throttle + L.stuckPush * this.push) + mass * -this.gravity.y * this.slope * dir + drag
+    // power limit: pulling force ≤ power ÷ speed (full force when crawling)
+    const power = L.powerKW * 1000 * L.scale
+    force = Math.min(force, power / Math.max(Math.abs(speed), L.powerMinSpeed))
     return Math.min(drive, Math.max(mass * 0.15, force) * VEHICLE.wheelRadius) * dir
   }
 
@@ -444,6 +454,29 @@ export class VehicleController {
       wantThrottle = 0
       this.cruiseI = 0
     }
+
+    // downhill control: with the foot off the gas on a descent the brakes hold a steady
+    // pace, and above the governed speed they catch the truck, gas or not. These brakes
+    // are ABS-limited (see the contact phase), so they never lock a wheel into a slide.
+    const DC = VEHICLE.descent
+    const dirOfGear = dtn.gear === -1 ? -1 : 1
+    const kmhAlong = speed * dirOfGear * 3.6
+    const downhill = -this.fwd.y * dirOfGear
+    dtn.descending = downhill > DC.minSlope
+    let assist = 0
+    if (playing && dtn.gear !== 0 && kmhAlong > 2) {
+      if (!cruising && wantThrottle < 0.05 && wantBrake < 0.05 && downhill > DC.minSlope) {
+        const target = dtn.gear === -1 ? DC.coastReverseKmh : game.lowRange ? DC.coastLowKmh : DC.coastKmh
+        const steep = clamp((downhill - DC.minSlope) / 0.08, 0.35, 1)
+        assist = clamp((kmhAlong - target) / DC.band, 0, 1) * DC.maxBrake * steep
+      }
+      const limit = (dtn.gear === -1 ? DC.reverseMaxKmh : game.lowRange ? DC.lowMaxKmh : VEHICLE.transmission.topSpeedKmh) + DC.overspeed
+      if (kmhAlong > limit) {
+        wantThrottle *= clamp(1 - (kmhAlong - limit) / 3, 0, 1)
+        assist = Math.max(assist, clamp((kmhAlong - limit) / 6, 0.2, 1))
+      }
+    }
+    this.descentBrake += (assist - this.descentBrake) * Math.min(1, dt * 4)
 
     // hill-hold: latches when (nearly) stopped with no throttle, releases on throttle
     if (wantThrottle > 0.05) this.holding = false
@@ -647,7 +680,7 @@ export class VehicleController {
     T.gearLabel = this.drivetrain.gearLabel
     T.shifting = this.drivetrain.shifting
     T.throttle = this.throttle
-    T.brake = this.brake
+    T.brake = Math.max(this.brake, this.descentBrake)
     T.steer = this.steer
     T.fuelLiters = this.drivetrain.fuel
     T.fuelCapacity = F.capacity
@@ -702,6 +735,7 @@ export class VehicleController {
     body.setLinvel({ x: 0, y: 0, z: 0 }, true)
     body.setAngvel({ x: 0, y: 0, z: 0 }, true)
     for (const w of this.wheels) resetWheelState(w)
+    this.descentBrake = 0
     this.steer = 0
     this.throttle = 0
     this.tcs = 1

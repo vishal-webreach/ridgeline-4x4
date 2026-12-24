@@ -12,12 +12,23 @@ const MIN_PRESS = 140
 const PULSED = new Set<Hold>(['left', 'right', 'gas', 'brake'])
 /** a finger can slide between the buttons of one group without lifting (left ↔ right, gas ↔ brake) */
 const GROUP: Record<Hold, string> = { left: 'steer', right: 'steer', gas: 'pedal', brake: 'pedal', down: 'down', up: 'up', horn: 'horn' }
-/** a touch that lands this close (rem) beside a pedal or steering button still presses it */
-const NEAR_REM = 1.6
+/**
+ * Catch zones around the steering buttons and the pedals (rem). A thumb that lands
+ * anywhere between a button and the nearest screen edge, or up to this far beside
+ * it, presses the nearest button of that group: a thumb that misses by a little
+ * while the other hand is busy still steers / accelerates.
+ */
+const STEER_REACH_REM = 3.2
+const PEDAL_REACH_REM = 2.2
 /** a finger that lands on one of these belongs to it, never to a nearby pedal */
-const OTHER_CONTROL = 'button, input, select, a, [data-click], .gb-track, .steer-wheel, .steer-slider, .touch-gear, .cruise'
-/** touches on these must not become a browser zoom or scroll, which would cancel every finger */
-const GESTURE_FREE = '[data-hold], .gb-track, .steer-wheel, .steer-slider'
+const OTHER_CONTROL = 'button:not([data-hold]), input, select, textarea, a, label, [data-click], .gb-track, .steer-wheel, .steer-slider, .touch-gear, .cruise, .cam-list, .hud-help, .winch-panel'
+/**
+ * Touches here may keep the browser's own handling (a tap that clicks, a list that
+ * scrolls). Every other touch is held back from the browser while driving: a second
+ * finger can then never start a pinch-zoom, scroll or edge gesture, which would cancel
+ * every finger on the screen – the gas pedal included.
+ */
+const BROWSER_TOUCH = 'button:not([data-hold]), input, select, textarea, a, label, [data-click], .cam-list, .hud-help, .winch-panel'
 
 /**
  * On-screen controls for phones and tablets. Every finger is tracked on its own
@@ -67,23 +78,45 @@ export function TouchControls() {
     }
     const holdButton = (node: Element | null) => node?.closest<HTMLElement>('[data-hold]') ?? null
 
-    /** The hold button a finger at (x, y) presses: the one under it, or a pedal / steering button just beside it. */
+    const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+    /** distance from (x, y) to a box (0 inside it) */
+    const gap = (q: DOMRect, x: number, y: number) => Math.hypot(Math.max(q.left - x, 0, x - q.right), Math.max(q.top - y, 0, y - q.bottom))
+    /**
+     * The nearest button of a group if (x, y) is in the group's catch zone: the box
+     * around its buttons, grown by `reach` and stretched out to the screen edges the
+     * group sits against (bottom-left for steering, bottom-right for the pedals).
+     */
+    const inZone = (selector: string, x: number, y: number, reach: number, side: 'left' | 'right') => {
+      const btns = [...el.querySelectorAll<HTMLElement>(selector)]
+      if (!btns.length) return null
+      const rects = btns.map((btn) => btn.getBoundingClientRect())
+      let top = Infinity
+      let l = Infinity
+      let r = -Infinity
+      for (const q of rects) {
+        top = Math.min(top, q.top)
+        l = Math.min(l, q.left)
+        r = Math.max(r, q.right)
+      }
+      const left = side === 'left' ? -1 : l - reach
+      const right = side === 'right' ? window.innerWidth + 1 : r + reach
+      if (x < left || x > right || y < top - reach) return null
+      let best = 0
+      for (let i = 1; i < rects.length; i++) if (gap(rects[i], x, y) < gap(rects[best], x, y)) best = i
+      return { btn: btns[best], dist: gap(rects[best], x, y) }
+    }
+    /** The hold button a finger at (x, y) presses: the one under it, or the nearest steering button / pedal whose zone it is in. */
     const findHold = (x: number, y: number): HTMLElement | null => {
       const hit = document.elementFromPoint(x, y)
       const direct = holdButton(hit)
       if (direct) return el.contains(direct) ? direct : null
       if (hit?.closest(OTHER_CONTROL)) return null
-      let best: HTMLElement | null = null
-      let bestDist = NEAR_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
-      for (const btn of el.querySelectorAll<HTMLElement>('.tbtn.steer[data-hold], .tbtn.pedal[data-hold]')) {
-        const r = btn.getBoundingClientRect()
-        const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom))
-        if (d <= bestDist) {
-          bestDist = d
-          best = btn
-        }
-      }
-      return best
+      const u = rem()
+      const steer = inZone('.tbtn.steer[data-hold]', x, y, STEER_REACH_REM * u, 'left')
+      const pedal = inZone('.tbtn.pedal[data-hold]', x, y, PEDAL_REACH_REM * u, 'right')
+      // where the two zones meet (narrow phones), the nearer button wins
+      if (steer && pedal) return steer.dist <= pedal.dist ? steer.btn : pedal.btn
+      return steer?.btn ?? pedal?.btn ?? null
     }
 
     const press = (id: string, btn: HTMLElement) => {
@@ -107,11 +140,25 @@ export function TouchControls() {
       }
       sync()
     }
-    /** sliding onto the other button of its pair switches to it; anywhere else the finger keeps its button */
+    /**
+     * A steering thumb rocks between left and right: past the middle of the gap
+     * between the two buttons it switches. A pedal finger switches only when it
+     * slides right onto the other pedal. Anywhere else a finger keeps its button.
+     */
     const slide = (id: string, x: number, y: number) => {
       const f = fingers.get(id)
       if (!f) return
-      const over = holdButton(document.elementFromPoint(x, y))
+      let over: HTMLElement | null = null
+      if (GROUP[f.key] === 'steer') {
+        const l = el.querySelector<HTMLElement>('[data-hold="left"]')
+        const r = el.querySelector<HTMLElement>('[data-hold="right"]')
+        if (l && r) {
+          const mid = (l.getBoundingClientRect().right + r.getBoundingClientRect().left) / 2
+          over = x < mid ? l : r
+        }
+      } else {
+        over = holdButton(document.elementFromPoint(x, y))
+      }
       if (!over || over === f.btn || !el.contains(over)) return
       const key = over.dataset.hold as Hold
       if (GROUP[key] !== GROUP[f.key]) return
@@ -150,7 +197,10 @@ export function TouchControls() {
       const onScreen = new Set<string>()
       for (const t of e.touches) onScreen.add(touchId(t))
       for (const id of [...fingers.keys()]) if (id.startsWith('t') && !onScreen.has(id)) lift(id)
-      if (e.type !== 'touchend' && e.cancelable && (ours || (e.target instanceof Element && e.target.closest(GESTURE_FREE)))) e.preventDefault()
+      // keep every driving touch away from the browser (zoom, scroll, edge swipes cancel all fingers);
+      // taps on ordinary buttons and lists keep working as usual
+      const free = !ours && e.target instanceof Element && e.target.closest(BROWSER_TOUCH)
+      if ((e.type === 'touchstart' || e.type === 'touchmove') && e.cancelable && !free) e.preventDefault()
     }
 
     // ---- pointers: mouse and pen; for touch only to keep the camera off a finger that is on a pedal
@@ -178,6 +228,8 @@ export function TouchControls() {
     const onHidden = () => {
       if (document.hidden) releaseAll()
     }
+    // no page zoom, scroll or text selection anywhere while driving
+    document.documentElement.classList.add('driving-touch')
     const noGesture = (e: Event) => e.preventDefault()
     const noMenu = (e: Event) => e.preventDefault()
     const capture = { capture: true }
@@ -191,7 +243,8 @@ export function TouchControls() {
     window.addEventListener('blur', releaseAll)
     document.addEventListener('visibilitychange', onHidden)
     el.addEventListener('contextmenu', noMenu)
-    document.addEventListener('gesturestart', noGesture)
+    document.addEventListener('gesturestart', noGesture, active)
+    document.addEventListener('gesturechange', noGesture, active)
     return () => {
       for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) document.removeEventListener(type, onTouch)
       window.removeEventListener('pointerdown', onPointerDown, capture)
@@ -202,6 +255,8 @@ export function TouchControls() {
       document.removeEventListener('visibilitychange', onHidden)
       el.removeEventListener('contextmenu', noMenu)
       document.removeEventListener('gesturestart', noGesture)
+      document.removeEventListener('gesturechange', noGesture)
+      document.documentElement.classList.remove('driving-touch')
       for (const t of timers) clearTimeout(t)
       claimedPointers.clear()
       // never leave a pedal stuck down when the controls disappear (pause, results)

@@ -17,12 +17,13 @@ import { VEHICLE } from '../vehicle/vehicleConfig'
 
 export type Phase = 'menu' | 'select' | 'loading' | 'playing' | 'paused' | 'results'
 export type CameraMode =
-  | 'chase' | 'far' | 'trail' | 'low' | 'spotter' | 'driver' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
+  | 'chase' | 'steady' | 'far' | 'trail' | 'low' | 'spotter' | 'driver' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
 export const CAMERA_MODES: CameraMode[] = [
-  'chase', 'far', 'trail', 'low', 'spotter', 'driver', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic',
+  'chase', 'steady', 'far', 'trail', 'low', 'spotter', 'driver', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic',
 ]
 export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Chase cam',
+  steady: 'Steady cam',
   far: 'Chase far',
   trail: 'Hill view',
   low: 'Low chase',
@@ -79,7 +80,7 @@ export const stageHour = (startHour: number, t: LevelTime) => TIME_PRESETS.find(
 
 /** Auto throttle: range of the set speed (km/h). */
 export const CRUISE_MIN = 2
-export const CRUISE_MAX = 80
+export const CRUISE_MAX = 55
 
 /** Transfer case may only be shifted between HIGH and LOW below this speed. */
 export const LOW_RANGE_MAX_SHIFT_KMH = 8

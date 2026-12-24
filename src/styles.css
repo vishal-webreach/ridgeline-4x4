@@ -35,6 +35,9 @@ html, body, #root, .app {
 }
 
 .game-canvas { position: fixed !important; inset: 0; touch-action: none; }
+/* driving on a touch screen: no finger anywhere may start a page zoom or scroll (that cancels every finger, gas included) */
+html.driving-touch, html.driving-touch body, html.driving-touch #root, html.driving-touch .hud, html.driving-touch .touch-ui { touch-action: none; }
+html.driving-touch .tbtn { -webkit-tap-highlight-color: transparent; }
 .icon { display: inline-block; vertical-align: -0.15em; flex: none; }
 
 kbd {

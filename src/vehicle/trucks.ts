@@ -190,20 +190,36 @@ export function bodyDims(t: TruckSpec) {
   return { front, rear, windshieldBase, cabBack, length: front - rear, mid: (front + rear) / 2 }
 }
 
+/** spring rate on top of each truck's stock spring (see applySuspension) */
+const SPRING_RATE = 1.6
+
 let activeTruck: TruckSpec | null = null
 
 /** Springs, dampers and anti-roll bars of a truck with the player's setup on top. */
 function applySuspension(t: TruckSpec) {
   const V = VEHICLE
   const u = useSuspension.getState()
-  const k = t.springStiffness * u.stiffness
+  // Springs about 60 % firmer than the stock numbers (≈ 1.35 Hz instead of ≈ 1.05 Hz):
+  // the soft, long-travel setup wallowed and floated over dips like a boat; this one
+  // stays planted on the trail. The extended length is shortened by the smaller sag,
+  // so the truck still sits at its stock ride height.
+  const corner = (t.mass * 9.81) / 4
+  const kStock = t.springStiffness
+  const k = kStock * SPRING_RATE * u.stiffness
   V.suspension.stiffness = k
-  V.suspension.restLength = Math.max(0.45, t.restLength + u.height / 100)
+  V.suspension.restLength = Math.max(0.45, t.restLength - corner * (1 / kStock - 1 / (kStock * SPRING_RATE)) + u.height / 100)
+  // a lifted truck carries its weight higher: a little firmer dampers and bars keep it
+  // from rocking more than a stock one (+12 cm ≈ +18 % damping, +24 % bars)
+  const lift = Math.max(0, u.height) / 100
   // damping follows the spring so every truck keeps a similar damping ratio
+  // (Balanced: ≈ 0.55 in bump, ≈ 0.85 in rebound – one soft settle after a bump, no
+  // bouncing, and the wheels still drop into dips fast enough to keep their grip)
   const critical = 2 * Math.sqrt(k * (t.mass / 4))
-  V.suspension.bumpDamping = critical * 0.5 * u.damping
-  V.suspension.reboundDamping = critical * 0.78 * u.damping
-  V.antiRoll = { front: t.antiRoll.front * u.antiRoll, rear: t.antiRoll.rear * u.antiRoll }
+  const shocks = u.damping * (1 + lift * 1.5)
+  V.suspension.bumpDamping = critical * 0.46 * shocks
+  V.suspension.reboundDamping = critical * 0.7 * shocks
+  const bars = u.antiRoll * (1 + lift * 2)
+  V.antiRoll = { front: t.antiRoll.front * bars, rear: t.antiRoll.rear * bars }
 }
 
 // changing the setup acts on the truck being driven right away
