@@ -17,13 +17,12 @@ import { VEHICLE } from '../vehicle/vehicleConfig'
 
 export type Phase = 'menu' | 'select' | 'loading' | 'playing' | 'paused' | 'results'
 export type CameraMode =
-  | 'chase' | 'steady' | 'far' | 'trail' | 'low' | 'spotter' | 'driver' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
+  | 'chase' | 'far' | 'trail' | 'low' | 'spotter' | 'driver' | 'hood' | 'roof' | 'bumper' | 'wheel' | 'rear' | 'side' | 'top' | 'orbit' | 'cinematic'
 export const CAMERA_MODES: CameraMode[] = [
-  'chase', 'steady', 'far', 'trail', 'low', 'spotter', 'driver', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic',
+  'chase', 'far', 'trail', 'low', 'spotter', 'driver', 'hood', 'roof', 'bumper', 'wheel', 'rear', 'side', 'top', 'orbit', 'cinematic',
 ]
 export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Chase cam',
-  steady: 'Steady cam',
   far: 'Chase far',
   trail: 'Hill view',
   low: 'Low chase',
