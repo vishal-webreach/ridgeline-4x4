@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
 import type * as RAPIER from '@dimforge/rapier3d-compat'
-import { VEHICLE } from './vehicleConfig'
+import { MAX_MODE, VEHICLE } from './vehicleConfig'
 import { Drivetrain } from './Drivetrain'
 import { castSuspension, suspensionForce } from './Suspension'
 import {
@@ -79,6 +79,14 @@ export class VehicleController {
   private slope = 0
   /** foot-off-the-gas descent control and the over-speed brakes are acting */
   private descentBrake = 0
+  /** how steeply the truck points down the way it is going (sine), smoothed over bumps */
+  private downhillSmooth = 0
+  /** tyre grip multiplier of MAX mode this step (1 = off) */
+  private gripBoost = 1
+  /** speed (km/h) that keeps the truck on its wheels over the crest ahead */
+  private crestLimit = 300
+  /** how sharply the ground ahead falls away (change of grade), 0 = no crest */
+  private crestDrop = 0
   private stuckTime = 0
   private push = 0
   private gearHint = 0
@@ -92,7 +100,8 @@ export class VehicleController {
     const R = VEHICLE.wheelRadius
     const store = useGameStore.getState()
     const playing = store.phase === 'playing'
-    const { fourWD, lowRange } = store
+    const { lowRange, maxMode } = store
+    const fourWD = store.fourWD || maxMode
 
     if (vehicleCommands.placeAt) {
       const p = vehicleCommands.placeAt
@@ -152,6 +161,37 @@ export class VehicleController {
     this.applyAntiRoll(0, 1, VEHICLE.antiRoll.front)
     this.applyAntiRoll(2, 3, VEHICLE.antiRoll.rear)
 
+    // MAX mode: press the truck onto the ground it stands on (along its own down axis, so
+    // nothing pulls it back down the slope): more weight on the tyres, nose kept down
+    let onGround = 0
+    for (const w of this.wheels) if (w.grounded) onGround++
+    if (maxMode && onGround >= 2) {
+      this.impulse.copy(this.down).multiplyScalar(mass * -this.gravity.y * MAX_MODE.press * (onGround / 4) * dt)
+      body.applyImpulse(this.impulse, true)
+    }
+    // over a crest faster than gravity alone keeps the wheels down: the truck is pressed onto
+    // the top (the extra pull a curve of that shape needs at this speed), so it follows the
+    // ground at full speed instead of taking off
+    const CR = VEHICLE.descent.crest
+    if (playing && onGround >= 2 && this.crestDrop > CR.minDrop) {
+      const g = -this.gravity.y
+      const extra = Math.min(g * CR.maxPress, (speed * speed * this.crestDrop) / CR.radius - g)
+      if (extra > 0) {
+        this.impulse.copy(this.down).multiplyScalar(mass * extra * dt)
+        body.applyImpulse(this.impulse, true)
+      }
+    }
+    // anti-float: off a crest at speed the truck is pulled back to the ground harder
+    const AF = VEHICLE.descent.antiFloat
+    if (playing && onGround <= 1 && Math.abs(speed) > AF.minSpeed) {
+      this.impulse.set(0, this.gravity.y * AF.extraG * mass * dt, 0)
+      body.applyImpulse(this.impulse, true)
+    }
+    const kmh = Math.abs(speed) * 3.6
+    const maxGrip = (this.gripBoost = maxMode
+      ? MAX_MODE.grip + (MAX_MODE.gripFast - MAX_MODE.grip) * clamp((kmh - MAX_MODE.fastFromKmh) / (MAX_MODE.fastToKmh - MAX_MODE.fastFromKmh), 0, 1)
+      : 1)
+
     this.updatePark(body, dt, mass)
 
     // ---- drivetrain ------------------------------------------------------------
@@ -159,8 +199,8 @@ export class VehicleController {
     let omegaSum = 0
     for (const w of driven) omegaSum += w.omega
     const power = 1 - telemetry.damage * VEHICLE.damage.powerLoss
-    const engineTorque = this.drivetrain.update(dt, this.throttle * this.tcs * power, omegaSum / driven.length, speed / R, lowRange)
-    const wheelTorque = this.limitLaunch(dt, engineTorque, speed, mass, lowRange)
+    const engineTorque = this.drivetrain.update(dt, this.throttle * this.tcs * power, omegaSum / driven.length, speed / R, lowRange) * (maxMode ? MAX_MODE.torque : 1)
+    const wheelTorque = this.limitLaunch(dt, engineTorque, speed, mass, lowRange, maxMode ? MAX_MODE.power : 1)
     const ratio = this.drivetrain.ratio(this.drivetrain.gear, lowRange)
     // locked differentials: all driven wheels turn together, so tyres + engine
     // (reflected through the gearing) spin up as one rotating body
@@ -183,6 +223,10 @@ export class VehicleController {
       // descent / over-speed brakes: ABS-limited just below the tyre's grip so the wheel keeps turning
       if (this.descentBrake > 0.01) brakeForce = Math.max(brakeForce, Math.min(this.descentBrake * baseBrake, w.surfaceMu * VEHICLE.tire.grip * w.force * 0.85))
       prepareContact(w, this.cv, this.wheelFwd, { dt, mass, brakeForce, handbrake: this.handbrake, gravity: this.gravity }, c)
+      if (maxGrip !== 1) {
+        c.maxF *= maxGrip
+        c.kinetic *= maxGrip
+      }
       w.locked = isLocking(c, this.handbrake) && (!driven.includes(w) || this.throttle < 0.05 || (this.handbrake && c.rear))
     }
 
@@ -315,7 +359,7 @@ export class VehicleController {
    * force is slope + rolling drag + mass × launch rate, so climbing and pulling
    * power stay untouched; held against a rock it keeps building until it climbs.
    */
-  private limitLaunch(dt: number, torque: number, speed: number, mass: number, lowRange: boolean) {
+  private limitLaunch(dt: number, torque: number, speed: number, mass: number, lowRange: boolean, boost = 1) {
     const gear = this.drivetrain.gear
     const dir = gear === -1 ? -1 : 1
     const L = VEHICLE.launch
@@ -334,7 +378,7 @@ export class VehicleController {
     const rate = (gear === -1 ? L.reverse : L.perGear[gear]) * L.scale * (lowRange ? L.lowRange : 1) * clamp(1 - climb * L.climbCut, L.climbMin, 1)
     let force = mass * (rate * this.throttle + L.stuckPush * this.push) + mass * -this.gravity.y * this.slope * dir + drag
     // power limit: pulling force ≤ power ÷ speed (full force when crawling)
-    const power = L.powerKW * 1000 * L.scale
+    const power = L.powerKW * 1000 * L.scale * boost
     force = Math.min(force, power / Math.max(Math.abs(speed), L.powerMinSpeed))
     return Math.min(drive, Math.max(mass * 0.15, force) * VEHICLE.wheelRadius) * dir
   }
@@ -359,7 +403,7 @@ export class VehicleController {
     for (const w of this.wheels) {
       if (!w.grounded) continue
       down++
-      if (footbrake || !w.cfg.front) hold += w.surfaceMu * VEHICLE.tire.grip * w.force
+      if (footbrake || !w.cfg.front) hold += w.surfaceMu * VEHICLE.tire.grip * this.gripBoost * w.force
     }
     const pull = mass * -this.gravity.y * Math.hypot(this.fwd.y, this.left.y)
     const spin = body.angvel()
@@ -395,6 +439,34 @@ export class VehicleController {
     body.setLinvel({ x: this.vel.x, y: this.vel.y, z: this.vel.z }, true)
     const turn = -yaw * k - (spin.x * this.up.x + spin.y * this.up.y + spin.z * this.up.z)
     body.setAngvel({ x: spin.x + this.up.x * turn, y: spin.y + this.up.y * turn, z: spin.z + this.up.z * turn }, true)
+  }
+
+  /**
+   * Reads the ground ahead along the truck's heading. Where it falls away (the trail tops
+   * out and drops), the speed that still keeps the wheels on the ground over that top is
+   * the crest limit; it drops at once and recovers slowly, so bumps don't pulse the brakes.
+   */
+  private updateCrest(dt: number) {
+    const C = VEHICLE.descent.crest
+    const flat = Math.hypot(this.fwd.x, this.fwd.z)
+    let want = Infinity
+    this.crestDrop = 0
+    if (flat > 0.3) {
+      const t = getWorld().terrain
+      const ux = this.fwd.x / flat
+      const uz = this.fwd.z / flat
+      const h0 = sampleHeight(t, this.pos.x, this.pos.z)
+      const h1 = sampleHeight(t, this.pos.x + ux * C.near, this.pos.z + uz * C.near)
+      const h2 = sampleHeight(t, this.pos.x + ux * C.far, this.pos.z + uz * C.far)
+      const now = this.fwd.y / flat
+      const near = (h1 - h0) / C.near
+      const far = (h2 - h1) / (C.far - C.near)
+      const drop = Math.max(now, near) - far
+      this.crestDrop = drop
+      if (drop > C.minDrop) want = Math.max(C.minKmh, 3.6 * Math.sqrt((-this.gravity.y * C.radius) / drop) * C.margin)
+    }
+    want = Math.min(want, 300)
+    this.crestLimit = want < this.crestLimit ? want : this.crestLimit + (want - this.crestLimit) * Math.min(1, dt * 0.8)
   }
 
   private updateDriver(dt: number, playing: boolean, speed: number) {
@@ -461,22 +533,37 @@ export class VehicleController {
     const DC = VEHICLE.descent
     const dirOfGear = dtn.gear === -1 ? -1 : 1
     const kmhAlong = speed * dirOfGear * 3.6
-    const downhill = -this.fwd.y * dirOfGear
+    // (smoothed, so the nose pitching over each bump does not make the brakes pulse)
+    this.downhillSmooth += (-this.fwd.y * dirOfGear - this.downhillSmooth) * Math.min(1, dt * 3)
+    const downhill = this.downhillSmooth
     dtn.descending = downhill > DC.minSlope
+    // 0 on a gentle slope … 1 on a steep descent
+    const steepness = clamp((downhill - DC.steepFrom) / (DC.steepFull - DC.steepFrom), 0, 1)
     let assist = 0
     if (playing && dtn.gear !== 0 && kmhAlong > 2) {
       if (!cruising && wantThrottle < 0.05 && wantBrake < 0.05 && downhill > DC.minSlope) {
-        const target = dtn.gear === -1 ? DC.coastReverseKmh : game.lowRange ? DC.coastLowKmh : DC.coastKmh
+        const coast = DC.coastKmh + (DC.coastSteepKmh - DC.coastKmh) * steepness
+        const target = dtn.gear === -1 ? DC.coastReverseKmh : game.lowRange ? DC.coastLowKmh : coast
         const steep = clamp((downhill - DC.minSlope) / 0.08, 0.35, 1)
         assist = clamp((kmhAlong - target) / DC.band, 0, 1) * DC.maxBrake * steep
       }
-      const limit = (dtn.gear === -1 ? DC.reverseMaxKmh : game.lowRange ? DC.lowMaxKmh : VEHICLE.transmission.topSpeedKmh) + DC.overspeed
+      let limit = (dtn.gear === -1 ? DC.reverseMaxKmh : game.lowRange ? DC.lowMaxKmh : VEHICLE.transmission.topSpeedKmh) + DC.overspeed
+      // steep descent, even with the gas held: the steeper, the lower the speed it may reach
+      if (steepness > 0 && dtn.gear !== -1) {
+        const top = game.lowRange ? DC.lowMaxKmh : VEHICLE.transmission.topSpeedKmh
+        const floor = game.lowRange ? DC.steepLowKmh : DC.steepKmh
+        limit = Math.min(limit, top + (floor - top) * steepness + DC.overspeed)
+      }
+      // a crest ahead, foot off the gas: the brakes ease the truck over the top. With the gas
+      // held nothing is cut: the truck keeps its speed and is pressed onto the crest instead
+      if (dtn.gear !== -1 && !fwdKey) limit = Math.min(limit, this.crestLimit + DC.overspeed)
       if (kmhAlong > limit) {
         wantThrottle *= clamp(1 - (kmhAlong - limit) / 3, 0, 1)
         assist = Math.max(assist, clamp((kmhAlong - limit) / 6, 0.2, 1))
       }
     }
     this.descentBrake += (assist - this.descentBrake) * Math.min(1, dt * 4)
+    this.updateCrest(dt)
 
     // hill-hold: latches when (nearly) stopped with no throttle, releases on throttle
     if (wantThrottle > 0.05) this.holding = false
@@ -679,6 +766,7 @@ export class VehicleController {
     T.gear = this.drivetrain.gear
     T.gearLabel = this.drivetrain.gearLabel
     T.shifting = this.drivetrain.shifting
+    T.maxMode = useGameStore.getState().maxMode
     T.throttle = this.throttle
     T.brake = Math.max(this.brake, this.descentBrake)
     T.steer = this.steer
@@ -736,6 +824,7 @@ export class VehicleController {
     body.setAngvel({ x: 0, y: 0, z: 0 }, true)
     for (const w of this.wheels) resetWheelState(w)
     this.descentBrake = 0
+    this.downhillSmooth = 0
     this.steer = 0
     this.throttle = 0
     this.tcs = 1

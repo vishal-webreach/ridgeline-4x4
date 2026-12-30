@@ -140,7 +140,8 @@ export function Lighting({ profile }: { profile: QualityProfile }) {
 
     const h = hemi.current
     if (h) {
-      h.intensity = (0.16 + 0.69 * daylight) * (1 - 0.12 * weather.overcast) + weather.flash * 2.5
+      // night fill 0.24 (was 0.16): the night stays dark but the trail and the truck stay readable
+      h.intensity = (0.24 + 0.61 * daylight) * (1 - 0.12 * weather.overcast) + weather.flash * 2.5
       h.color.copy(C.skyNight).lerp(C.skyDay, daylight)
       h.groundColor.copy(C.groundNight).lerp(C.groundDay, daylight)
     }

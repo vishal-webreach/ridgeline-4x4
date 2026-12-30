@@ -521,7 +521,9 @@ export function createSuspensionGeometries() {
 export function driverSeat(spec: TruckSpec) {
   const zW = bodyDims(spec).windshieldBase
   const x = ((spec.bodyWidth - 0.22) / 2) * 0.46
-  return { x, eyeY: 1.4, eyeZ: zW - 1.05, wheel: [x, 1.12, zW - 0.62] as V3, tilt: 0.44 }
+  // the dashboard and the steering wheel sit low (their tops ~22° below the eye line), so
+  // the whole hood and the trail just past it show over them, with plenty of windshield
+  return { x, eyeY: 1.42, eyeZ: zW - 1.0, wheel: [x, 1.04, zW - 0.6] as V3, tilt: 0.44 }
 }
 
 export interface TruckInterior {
@@ -555,21 +557,21 @@ export function buildInterior(spec: TruckSpec): TruckInterior {
 
   // floor mat over the top of the body
   b.box('plastic', [cabW - 0.1, 0.02, len], [0, 0.975, mid])
-  // dashboard with a padded top
-  b.box('plastic', [cabW - 0.08, 0.16, 0.38], [0, 0.99, zW - 0.31])
-  b.box('case', [cabW - 0.12, 0.03, 0.3], [0, 1.08, zW - 0.27])
+  // low dashboard with a padded top (just above the hood line, so it hides none of the hood)
+  b.box('plastic', [cabW - 0.08, 0.12, 0.38], [0, 0.975, zW - 0.31])
+  b.box('case', [cabW - 0.12, 0.03, 0.3], [0, 1.045, zW - 0.27])
   // instrument binnacle and two gauges facing the driver
-  b.box('plastic', [0.44, 0.1, 0.16], [dx, 1.1, zW - 0.47])
+  b.box('plastic', [0.44, 0.08, 0.16], [dx, 1.09, zW - 0.47])
   for (const o of [-0.1, 0.1]) {
-    b.disc('plate', 0.055, 0.01, [dx + o, 1.1, zW - 0.552])
-    b.box('red', [0.006, 0.042, 0.004], [dx + o, 1.112, zW - 0.559], [0, 0, 0.7])
+    b.disc('plate', 0.05, 0.01, [dx + o, 1.09, zW - 0.552])
+    b.box('red', [0.006, 0.038, 0.004], [dx + o, 1.1, zW - 0.559], [0, 0, 0.7])
   }
   // centre console and gear lever
   b.box('plastic', [0.26, 0.16, 0.75], [0, 1.03, zW - 0.95])
   b.tube('steel', [0, 1.11, zW - 0.85], [0, 1.25, zW - 0.9], 0.012)
   b.box('plastic', [0.05, 0.05, 0.05], [0, 1.27, zW - 0.9])
   // steering column
-  b.tube('plastic', [dx, 0.99, zW - 0.42], [dx, 1.1, zW - 0.6], 0.035)
+  b.tube('plastic', [dx, 0.95, zW - 0.42], [dx, 1.03, zW - 0.58], 0.035)
   for (const s of [1, -1]) {
     // door panel with an arm rest
     b.box('plastic', [0.08, 0.16, len], [s * (hw - 0.05), 0.98, mid])
@@ -577,14 +579,15 @@ export function buildInterior(spec: TruckSpec): TruckInterior {
     // A-pillar along the windshield edge
     b.tube('plastic', [s * (hw - 0.07), 1.0, zW - 0.08], [s * (hw - 0.08), 1.56, zW - 0.56], 0.04)
     // sun visor
-    b.box('canvas', [0.42, 0.02, 0.18], [s * 0.38, 1.53, zW - 0.7], [0.2, 0, 0])
+    b.box('canvas', [0.42, 0.02, 0.18], [s * 0.38, 1.552, zW - 0.7], [0.2, 0, 0])
     // seat back
     b.box('canvas', [0.5, 0.56, 0.12], [s * dx, 1.26, seat.eyeZ - 0.38], [-0.18, 0, 0])
   }
   // roof lining, the header above the windshield and the rear-view mirror
   b.box('canvas', [cabW - 0.1, 0.03, zW - 0.56 - back], [0, 1.575, (zW - 0.56 + back) / 2])
-  b.box('plastic', [cabW - 0.1, 0.06, 0.08], [0, 1.555, zW - 0.6])
-  b.box('plastic', [0.24, 0.07, 0.025], [0, 1.47, zW - 0.62])
+  // (thin and high, so the windshield opening reaches well above the driver's eye line)
+  b.box('plastic', [cabW - 0.1, 0.03, 0.08], [0, 1.565, zW - 0.6])
+  b.box('plastic', [0.24, 0.07, 0.025], [0, 1.5, zW - 0.62])
 
   // steering wheel: rim, three spokes and the hub (local +Y is the bottom spoke once turned to the driver)
   const w = new PartBuilder()

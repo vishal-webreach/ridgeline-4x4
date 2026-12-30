@@ -121,6 +121,8 @@ interface GameState {
   cameraMode: CameraMode
   fourWD: boolean
   lowRange: boolean
+  /** MAX mode: extra grip, power and weight on the tyres – climbs any hill */
+  maxMode: boolean
   handbrake: boolean
   /** ignition: every stage starts with the engine off */
   engine: EngineState
@@ -151,6 +153,8 @@ interface GameState {
   levelTime: LevelTime
   /** bumps whenever a stage (re)starts – remounts the checkpoint gates */
   stageKey: number
+  /** touch screens: a circle under every finger, to see which touches reach the game */
+  showTouches: boolean
 
   setQuality: (q: QualitySetting) => void
   setTouchSetting: (t: TouchSetting) => void
@@ -197,11 +201,13 @@ interface GameState {
   setCamera: (mode: CameraMode) => void
   setSteerMode: (m: SteerMode) => void
   setSteerSens: (v: number) => void
+  setShowTouches: (on: boolean) => void
   setScreenMode: (m: ScreenMode) => void
   /** flip between upright and sideways */
   rotateScreen: () => void
   toggle4WD: () => void
   toggleLowRange: () => void
+  toggleMax: () => void
   toggleMute: () => void
   toggleHelp: () => void
   toggleHeadlights: () => void
@@ -219,6 +225,7 @@ const saved = (() => {
     return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<{
       quality: QualitySetting; touch: TouchSetting; muted: boolean; truck: TruckId
       transmission: Transmission; fpsCap: FpsCap; showFps: boolean; showMap: boolean; custom: CustomRoam; levelTime: LevelTime; cruiseSpeed: number; steerMode: SteerMode; steerSens: number; unlockAll: boolean; screenMode: ScreenMode
+      showTouches: boolean
     }>
   } catch {
     return {}
@@ -230,6 +237,7 @@ const persist = (s: GameState) => {
       quality: s.qualitySetting, touch: s.touchSetting, muted: s.muted, truck: s.truckId,
       transmission: s.transmission, fpsCap: s.fpsCap, showFps: s.showFps, showMap: s.showMap, custom: s.custom, levelTime: s.levelTime, cruiseSpeed: s.cruiseSpeed,
       steerMode: s.steerMode, steerSens: s.steerSens, unlockAll: s.unlockAll, screenMode: s.screenMode,
+      showTouches: s.showTouches,
     }))
   } catch {
     // ignore
@@ -293,7 +301,9 @@ export const useGameStore = create<GameState>()((set, get) => ({
   loadingLabel: '',
   cameraMode: 'chase',
   fourWD: true,
-  lowRange: false,
+  // every drive starts in LOW range
+  lowRange: true,
+  maxMode: false,
   handbrake: false,
   engine: 'off',
   unlockAll: saved.unlockAll ?? false,
@@ -306,6 +316,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   bestTimes: loadBestTimes(),
   progress: loadProgress(),
   stageKey: 0,
+  showTouches: saved.showTouches ?? false,
   transmission: saved.transmission ?? 'auto',
   steerMode: saved.steerMode ?? 'buttons',
   steerSens: saved.steerSens ?? 1,
@@ -491,7 +502,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
     engineAudio.setMuted(st.muted)
     applyTruck(getTruck(st.truckId))
     get().stopEngine(true)
-    set({ cameraMode: 'chase', fourWD: true, lowRange: false, handbrake: false, cruise: false, showHelp: false, toast: null, result: null })
+    set({ cameraMode: 'chase', fourWD: true, lowRange: true, maxMode: false, handbrake: false, cruise: false, showHelp: false, toast: null, result: null })
 
     // world already loaded for this quality tier: start immediately
     if (st.worldReady && st.worldTier === st.tier && hasWorld()) {
@@ -548,7 +559,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   retryStage: () => {
     get().stopEngine(true)
     prepareStage(get().stageId, get().custom, get().levelTime)
-    set({ phase: 'playing', result: null, cruise: false, lowRange: false, handbrake: false, fourWD: true, stageKey: get().stageKey + 1 })
+    set({ phase: 'playing', result: null, cruise: false, lowRange: true, maxMode: false, handbrake: false, fourWD: true, stageKey: get().stageKey + 1 })
     engineAudio.resume()
     get().showToast(engineHint())
   },
@@ -591,6 +602,10 @@ export const useGameStore = create<GameState>()((set, get) => ({
     set({ cameraMode })
     get().showToast(CAMERA_LABELS[cameraMode])
   },
+  setShowTouches: (showTouches) => {
+    set({ showTouches })
+    persist(get())
+  },
   setSteerMode: (steerMode) => {
     set({ steerMode })
     persist(get())
@@ -620,9 +635,13 @@ export const useGameStore = create<GameState>()((set, get) => ({
   rotateScreen: () => get().setScreenMode(isPortrait() ? 'landscape' : 'portrait'),
 
   toggle4WD: () => {
-    const { fourWD, lowRange } = get()
+    const { fourWD, lowRange, maxMode } = get()
     if (fourWD && lowRange) {
       get().showToast('Shift out of LOW range before selecting 2WD', 'warn')
+      return
+    }
+    if (fourWD && maxMode) {
+      get().showToast('Switch MAX mode off before selecting 2WD', 'warn')
       return
     }
     set({ fourWD: !fourWD })
@@ -637,6 +656,12 @@ export const useGameStore = create<GameState>()((set, get) => ({
     const low = !get().lowRange
     set({ lowRange: low, fourWD: low ? true : get().fourWD })
     get().showToast(low ? 'LOW range engaged (4L)' : 'HIGH range')
+  },
+
+  toggleMax: () => {
+    const on = !get().maxMode
+    set({ maxMode: on, fourWD: on ? true : get().fourWD })
+    get().showToast(on ? 'MAX mode on – full grip and power, climbs any hill' : 'MAX mode off', on ? 'good' : 'info')
   },
 
   toggleMute: () => {
@@ -672,7 +697,7 @@ export const useGameStore = create<GameState>()((set, get) => ({
   },
 
   restartVehicle: () => {
-    set({ lowRange: false, fourWD: true })
+    set({ lowRange: true, maxMode: false, fourWD: true })
     get().retryStage()
     get().showToast(`${stageRuntime.active ? 'Stage restarted' : 'Back at base camp – tank refilled'} – start the engine`)
   },

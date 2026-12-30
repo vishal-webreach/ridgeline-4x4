@@ -284,6 +284,9 @@ input[type='range']::-moz-range-thumb { width: 1.1rem; height: 1.1rem; border-ra
 .tbtn.pressed { background: linear-gradient(165deg, #ffcf7d, #c8661b); color: #23150a; text-shadow: none; box-shadow: inset 0 0.2rem 0.6rem rgba(0, 0, 0, 0.35), 0 0 1.4rem rgba(242, 163, 58, 0.6); }
 .tbtn.on { background: linear-gradient(165deg, #8fe3a8, #3c9a5c); }
 .tbtn.on.warn { background: linear-gradient(165deg, #ffd584, #d17a22); }
+/* MAX (climbing) mode: red, so it is clear when it is on */
+.tbtn.max { border-color: rgba(255, 96, 70, 0.85); font-weight: 800; letter-spacing: 0.04em; }
+.tbtn.max.on { background: linear-gradient(165deg, #ff9a7a, #d2341e); color: #fff; }
 .tbtn.steer { background: radial-gradient(circle at 38% 30%, rgba(104, 114, 122, 0.8), rgba(16, 19, 21, 0.78)); }
 .tbtn.pedal { overflow: hidden; position: relative; }
 .tbtn.pedal i { position: absolute; inset: 0.7rem 0.7rem 2.6rem; border-radius: 0.5rem; background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0 0.28rem, transparent 0.28rem 0.85rem); opacity: 0.7; }
@@ -437,7 +440,7 @@ input[type='range']::-moz-range-thumb { width: 1.1rem; height: 1.1rem; border-ra
 }
 
 /* ------------------------------------------------------------------ touch: gear console above WINCH / horn */
-.touch-stack { position: absolute; right: calc(1.2rem + var(--safe-r)); bottom: calc(11.3rem + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem; }
+.touch-stack { position: absolute; right: calc(max(2.4rem, 28px) + var(--safe-r)); bottom: calc(12.5rem + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem; }
 .touch-row { display: flex; gap: 0.4rem; }
 .touch-row .tbtn.small { white-space: nowrap; align-items: center; justify-content: center; }
 .touch-gear { padding: 0.6rem; transform: scale(0.85); transform-origin: bottom right; pointer-events: auto; touch-action: none; }

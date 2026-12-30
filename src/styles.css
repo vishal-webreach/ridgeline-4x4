@@ -286,6 +286,14 @@ kbd {
 .hud.touch .hud-tc .pill.clock small { display: none; }
 
 .touch-ui { position: fixed; inset: 0; z-index: 11; pointer-events: none; }
+/* controls sit clear of the screen edges: Android's back-swipe and home-gesture zones can swallow touches there */
+/* Settings → Driving → Show touch points */
+.touch-dots { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.touch-dots i {
+  position: absolute; left: -1.7rem; top: -1.7rem; width: 3.4rem; height: 3.4rem; border-radius: 50%; display: grid; place-items: center;
+  border: 2px solid rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.12); color: #fff; font: 900 0.68rem var(--font); font-style: normal;
+}
+.touch-dots i.on { border-color: #8ff0a0; background: rgba(70, 190, 105, 0.38); }
 .tbtn {
   pointer-events: auto; appearance: none; touch-action: none; user-select: none; -webkit-user-select: none;
   border: 2px solid rgba(255, 255, 255, 0.28); background: rgba(14, 18, 20, 0.5); color: #fff;
@@ -295,12 +303,12 @@ kbd {
 .tbtn.pressed { background: rgba(240, 166, 58, 0.55); transform: scale(0.95); border-color: var(--accent-2); }
 .tbtn.on { background: var(--good); color: #0d2312; border-color: transparent; }
 .tbtn.on.warn { background: var(--accent); color: #241605; }
-.touch-steer { position: absolute; left: calc(1.2rem + var(--safe-l)); bottom: calc(1.2rem + var(--safe-b)); display: flex; gap: 1rem; }
+.touch-steer { position: absolute; left: calc(max(2.4rem, 28px) + var(--safe-l)); bottom: calc(1.7rem + var(--safe-b)); display: flex; gap: 1rem; }
 .tbtn.steer { width: 6.4rem; height: 6.4rem; border-radius: 50%; font-size: 2.6rem; }
 /* a larger, invisible touch area around the steering buttons and pedals, so a thumb a little off still counts */
 .touch-ui .tbtn.steer, .touch-ui .tbtn.pedal { position: relative; overflow: visible; }
 .touch-ui .tbtn.steer::after, .touch-ui .tbtn.pedal::after { content: ''; position: absolute; inset: -0.5rem; border-radius: inherit; }
-.touch-pedals { position: absolute; right: calc(1.2rem + var(--safe-r)); bottom: calc(1.2rem + var(--safe-b)); display: flex; gap: 0.8rem; align-items: flex-end; }
+.touch-pedals { position: absolute; right: calc(max(2.4rem, 28px) + var(--safe-r)); bottom: calc(1.7rem + var(--safe-b)); display: flex; gap: 0.8rem; align-items: flex-end; }
 .tbtn.pedal { width: 5.6rem; height: 8.4rem; border-radius: 1.1rem; font-size: 0.95rem; }
 .tbtn.pedal.gas { height: 9.6rem; border-color: rgba(95, 194, 126, 0.7); }
 .tbtn.pedal.brake { border-color: rgba(232, 96, 60, 0.7); }
@@ -375,7 +383,7 @@ kbd {
 
 /* ------------------------------------------------------------------ touch: winch + manual shift */
 .tbtn.winch { border-color: rgba(240, 166, 58, 0.8); }
-.touch-shift { position: absolute; right: calc(18.2rem + var(--safe-r)); bottom: calc(1.2rem + var(--safe-b)); display: flex; flex-direction: column; gap: 0.5rem; }
+.touch-shift { position: absolute; right: calc(19.4rem + var(--safe-r)); bottom: calc(1.7rem + var(--safe-b)); display: flex; flex-direction: column; gap: 0.5rem; }
 
 /* ------------------------------------------------------------------ portrait (phones & tablets held upright) */
 @media (orientation: portrait) {
@@ -386,7 +394,7 @@ kbd {
   .hud.touch .hud-toast { bottom: calc(22rem + var(--safe-b)); }
   .hud.touch .hud-alert { bottom: calc(25rem + var(--safe-b)); }
   .tbtn.steer { width: 5.8rem; height: 5.8rem; }
-  .touch-shift { right: auto; left: calc(1.2rem + var(--safe-l)); bottom: calc(8.6rem + var(--safe-b)); flex-direction: row; }
+  .touch-shift { right: auto; left: calc(max(2.4rem, 28px) + var(--safe-l)); bottom: calc(9.1rem + var(--safe-b)); flex-direction: row; }
   .select-card { padding: 0.9rem; }
   .steps { flex-wrap: wrap; }
 }

@@ -88,6 +88,8 @@ export function SettingsPanel() {
   const setSteerMode = useGameStore((s) => s.setSteerMode)
   const steerSens = useGameStore((s) => s.steerSens)
   const setSteerSens = useGameStore((s) => s.setSteerSens)
+  const showTouches = useGameStore((s) => s.showTouches)
+  const setShowTouches = useGameStore((s) => s.setShowTouches)
   const screenMode = useGameStore((s) => s.screenMode)
   const setScreenMode = useGameStore((s) => s.setScreenMode)
   const touchMode = useTouchMode()
@@ -163,6 +165,11 @@ export function SettingsPanel() {
             <input type="range" min={0.5} max={1.8} step={0.05} value={steerSens} onChange={(e) => setSteerSens(Number(e.target.value))} />
             <b>{Math.round(steerSens * 100)}%</b>
           </label>
+          <div className="setting">
+            <span>Show touch points</span>
+            <Segmented<'on' | 'off'> value={showTouches ? 'on' : 'off'} options={['on', 'off']} labels={{ on: 'On', off: 'Off' }} onChange={(v) => setShowTouches(v === 'on')} />
+          </div>
+          <p className="setting-note">A circle under every finger while driving: green with a label = a button took it, white = the game saw it but no button did, none = the device never passed the touch to the game.</p>
         </>
       )}
     </div>

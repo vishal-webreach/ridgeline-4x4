@@ -65,6 +65,7 @@ export function useKeyboardControls() {
         case 'KeyR': st.recoverVehicle(); break
         case 'KeyL': st.toggleLowRange(); break
         case 'KeyF': st.toggle4WD(); break
+        case 'KeyV': st.toggleMax(); break
         case 'KeyM': st.toggleMute(); break
         case 'KeyH': st.toggleHelp(); break
         case 'KeyN': st.toggleHeadlights(); break

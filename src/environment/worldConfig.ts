@@ -305,6 +305,15 @@ export const ROADS: RoadDef[] = [
 
 /** Hand-placed driving challenges. */
 export const FEATURES = {
+  /**
+   * Mountain country everywhere: ridges and hollows over the whole valley floor, so there
+   * is no flat plain and every trail climbs and drops the whole way. height: crest height
+   * (m) of the ridges, scale: their spacing (1 / m, ≈ 170 m apart), detail: smaller knolls
+   * on top. Faded out on the free-standing mountains and the hill, which keep their shape,
+   * and around base camp (calmRadius, fading back in by calmFade m), so the truck starts on
+   * level ground.
+   */
+  relief: { height: 34, scale: 0.0058, detail: 9, detailScale: 0.011, calmRadius: 45, calmFade: 95 },
   /** Steep grassy hill (≈30–33° on the climb line) – beyond 2WD traction, needs 4WD to summit. */
   hill: { x: 115, z: -72, height: 28, sigma: 29 },
   /** Free-standing mountains that the climbing trails wind up. */

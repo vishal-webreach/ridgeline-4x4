@@ -97,10 +97,10 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
     s.rev = smoothTo(s.rev, telemetry.gear === -1 ? 1 : 0, dt)
     s.head = smoothTo(s.head, on ? 1 : 0, dt, 10)
 
-    for (const l of beams.current) if (l) l.intensity = s.head * (headlightCount === 2 ? 170 : 300) * (0.35 + 1.0 * night)
-    truckMaterials.headlight.emissiveIntensity = 0.4 + s.head * 3.2
-    truckMaterials.lens.emissiveIntensity = 0.8 + s.head * 6
-    truckMaterials.lightbar.emissiveIntensity = 0.4 + s.head * 3
+    for (const l of beams.current) if (l) l.intensity = s.head * (headlightCount === 2 ? 145 : 255) * (0.35 + 1.0 * night)
+    truckMaterials.headlight.emissiveIntensity = 0.4 + s.head * 2.2
+    truckMaterials.lens.emissiveIntensity = 0.8 + s.head * 3.6
+    truckMaterials.lightbar.emissiveIntensity = 0.4 + s.head * 2
     truckMaterials.taillight.emissiveIntensity = 0.25 + (on ? 0.9 : 0) + s.brake * 5
     truckMaterials.reverse.emissiveIntensity = 0.05 + s.rev * 5
     truckMaterials.amber.emissiveIntensity = 0.35 + (on ? 0.7 : 0)
@@ -116,7 +116,7 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
     // the steering wheel turns with the front wheels (+ = left, anticlockwise for the driver)
     if (steeringWheel.current) steeringWheel.current.rotation.z = (telemetry.steer / VEHICLE.steering.maxAngle) * 2.4
     // the body keeps a little light of its own at night, so it never turns into a silhouette
-    for (const m of lifted) m.emissiveIntensity = 0.2 * night
+    for (const m of lifted) m.emissiveIntensity = 0.28 * night
 
     // glow sprites are only visible from the side the lamp faces
     const g = root.current
@@ -135,8 +135,8 @@ export function TruckModel({ spec, headlightCount, rimLight }: { spec: TruckSpec
     for (const sp of glows.tails) set(sp, 0.9 + s.brake * 1.3, behind * amb * ((on ? 0.4 : 0) + s.brake * 0.75))
     set(glows.stop, 0.35 + s.brake * 0.6, behind * amb * ((on ? 0.12 : 0) + s.brake * 0.6))
     for (const sp of glows.reverses) set(sp, 1.3, behind * amb * s.rev * 0.9)
-    for (const sp of glows.heads) set(sp, 2.2, ahead * amb * s.head)
-    if (glows.bar) set(glows.bar, 2.8, ahead * amb * s.head * 0.8)
+    for (const sp of glows.heads) set(sp, 1.6, ahead * amb * s.head * 0.55)
+    if (glows.bar) set(glows.bar, 2.1, ahead * amb * s.head * 0.45)
   })
 
   return (

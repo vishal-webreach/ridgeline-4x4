@@ -11,6 +11,8 @@ export const telemetry = {
   gear: 1,
   gearLabel: '1',
   shifting: false,
+  /** MAX mode is on (the engine sounds like it is working at high revs) */
+  maxMode: false,
   throttle: 0,
   brake: 0,
   steer: 0,

@@ -129,10 +129,25 @@ export class TerrainShape {
     if (edge > 0) h += edge * (48 + ridged(n, x * 0.011, z * 0.011, 4) * 75)
     const H = FEATURES.hill
     const hd2 = (x - H.x) ** 2 + (z - H.z) ** 2
-    h += H.height * Math.exp(-hd2 / (2 * H.sigma * H.sigma))
+    const hill = Math.exp(-hd2 / (2 * H.sigma * H.sigma))
+    h += H.height * hill
+    // how much of a free-standing mountain (or the hill) this spot is on, 0..1
+    let peak = hill
     for (const M of FEATURES.mountains) {
       const d2 = (x - M.x) ** 2 + (z - M.z) ** 2
-      if (d2 < 16 * M.sigma * M.sigma) h += M.height * Math.exp(-d2 / (2 * M.sigma * M.sigma))
+      if (d2 < 16 * M.sigma * M.sigma) {
+        const m = Math.exp(-d2 / (2 * M.sigma * M.sigma))
+        h += M.height * m
+        peak = Math.max(peak, m)
+      }
+    }
+    // mountain country between them: ridges and hollows, no flat valley floor
+    const R = FEATURES.relief
+    const camp = Math.hypot(x - FEATURES.spawnNear.x, z - FEATURES.spawnNear.z)
+    const open = (1 - edge) * (1 - smoothstep(0.25, 0.75, peak)) * smoothstep(R.calmRadius, R.calmFade, camp)
+    if (open > 0) {
+      h += open * (ridged(n, x * R.scale + 13.1, z * R.scale - 52.7, 3) * R.height
+        + fbm(n, x * R.detailScale - 61.4, z * R.detailScale + 27.9, 3) * R.detail)
     }
     return h
   }
@@ -252,6 +267,9 @@ export function nearestRoadSample(road: Road, x: number, z: number) {
 // Full terrain build
 // ---------------------------------------------------------------------------
 
+/** road samples (~3 m each) on either side averaged to round off crests: ±2 ≈ a 12 m long top */
+const CREST_SMOOTH = 2
+
 export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Road[], pads: Pad[], rand: Rand): TerrainData {
   const size = WORLD.size
   const seg = WORLD.segments
@@ -328,6 +346,26 @@ export function buildTerrain(shape: TerrainShape, noise: SimplexNoise, roads: Ro
     for (let pass = 0; pass < (def.closed ? 2 : 1); pass++) {
       for (let i = 1; i < n; i++) road.heights[i] = clamp(road.heights[i], road.heights[i - 1] - maxStep, road.heights[i - 1] + maxStep)
       for (let i = n - 2; i >= 0; i--) road.heights[i] = clamp(road.heights[i], road.heights[i + 1] - maxStep, road.heights[i + 1] + maxStep)
+    }
+
+    // 3b) round the crests and dips the grade limit leaves as sharp kinks (a moving average
+    //     never makes a grade steeper), so the truck rolls over the top of a climb instead
+    //     of taking off from it
+    const kinked = road.heights.slice()
+    const r = CREST_SMOOTH
+    for (let i = 0; i < n; i++) {
+      let s = 0
+      let c = 0
+      for (let o = -r; o <= r; o++) {
+        let j = i + o
+        if (def.closed) j = (j + n) % n
+        else if (j < 0 || j >= n) continue
+        s += kinked[j]
+        c++
+      }
+      // an open trail's ends stay where they meet the trail they branch from
+      const keep = def.closed ? 0 : 1 - Math.min(1, i / (r + 1), (n - 1 - i) / (r + 1))
+      road.heights[i] = s / c + (kinked[i] - s / c) * keep
     }
 
     // 4) rasterise distance-to-road for this road

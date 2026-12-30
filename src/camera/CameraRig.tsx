@@ -38,8 +38,14 @@ const FOLLOW: Partial<Record<CameraMode, { yaw: number; pitch: number; dist: num
   orbit: { yaw: 0, pitch: CHASE.pitch, dist: 1, slope: 0, ahead: 0 },
 }
 
-/** Cameras bolted to the truck: position, yaw (0 = forward), downward pitch, fov. */
-function mountFor(mode: CameraMode, t: TruckSpec): { x: number; y: number; z: number; yaw: number; pitch: number; fov: number } | null {
+/**
+ * Cameras bolted to the truck: position, yaw (0 = forward), downward pitch, fov
+ * (vertical). With hfov the view is set by its width instead (degrees across), so a
+ * wide phone screen does not stretch it into a fish-eye; fov is then the most it opens
+ * up and down (tall screens). With top the pitch is set so the top edge of the
+ * picture is that many degrees above the eye line, whatever the screen's shape.
+ */
+function mountFor(mode: CameraMode, t: TruckSpec): { x: number; y: number; z: number; yaw: number; pitch: number; fov: number; hfov?: number; top?: number } | null {
   const d = bodyDims(t)
   switch (mode) {
     case 'hood': return { x: 0, y: 1.62, z: 0.98, yaw: 0, pitch: -0.07, fov: 72 }
@@ -47,10 +53,13 @@ function mountFor(mode: CameraMode, t: TruckSpec): { x: number; y: number; z: nu
     case 'bumper': return { x: 0, y: 0.62, z: d.front + 0.42, yaw: 0, pitch: 0.04, fov: 78 }
     case 'wheel': return { x: t.track / 2 + 0.85, y: 0.5, z: t.frontAxle - 2.1, yaw: -0.2, pitch: 0.1, fov: 66 }
     case 'rear': return { x: 0, y: 1.0, z: d.rear - 0.45, yaw: Math.PI, pitch: 0.14, fov: 76 }
-    // from the driver's seat: dashboard, steering wheel and the hood ahead
+    // from the driver's seat: the top of the picture just under the roof (the windshield's
+    // top edge is ~16° above the eye), the road through the windshield in the middle, the
+    // whole hood and the trail just past it below, and only a strip of the dashboard and
+    // the steering wheel at the bottom
     case 'driver': {
       const s = driverSeat(t)
-      return { x: s.x, y: s.eyeY, z: s.eyeZ, yaw: 0, pitch: 0.12, fov: 75 }
+      return { x: s.x, y: s.eyeY, z: s.eyeZ, yaw: 0, pitch: 0.14, fov: 62, hfov: 92, top: 19 }
     }
     default: return null
   }
@@ -216,17 +225,21 @@ export function CameraRig() {
     const now = performance.now() / 1000
 
     if (mount) {
+      const fov = mount.hfov
+        ? Math.min(mount.fov, ((2 * Math.atan(Math.tan((mount.hfov * Math.PI) / 360) / camera.aspect)) * 180) / Math.PI)
+        : mount.fov
+      const pitch = mount.top !== undefined ? ((fov / 2 - mount.top) * Math.PI) / 180 : mount.pitch
       camera.position.set(mount.x, mount.y, mount.z).applyQuaternion(v.quat).add(v.target)
       // camera looks down -Z; the truck faces +Z
       v.tmpQ.setFromAxisAngle(Y_AXIS, Math.PI + mount.yaw + s.userYaw)
       camera.quaternion.copy(v.quat).multiply(v.tmpQ)
-      v.tmpQ.setFromAxisAngle(X_AXIS, -mount.pitch - s.userPitch * 0.6)
+      v.tmpQ.setFromAxisAngle(X_AXIS, -pitch - s.userPitch * 0.6)
       camera.quaternion.multiply(v.tmpQ)
       if (!s.dragging && now - s.lastInput > 1.5) {
         s.userYaw = damp(s.userYaw, 0, 3, dt)
         s.userPitch = damp(s.userPitch, 0, 3, dt)
       }
-      camera.fov = damp(camera.fov, mount.fov, 4, dt)
+      camera.fov = damp(camera.fov, fov, 4, dt)
       camera.near = 0.05
       camera.updateProjectionMatrix()
       return

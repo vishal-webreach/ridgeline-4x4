@@ -6,7 +6,8 @@ const KEYBOARD: [string, string][] = [
   ['Space', 'Handbrake on / off – putting it on switches the engine off'],
   ['Q / E', 'Air tyres down / pump up'],
   ['F', 'Toggle 4WD / 2WD'],
-  ['L', 'Toggle LOW range (below 8 km/h)'],
+  ['L', 'Toggle LOW / HIGH range (below 8 km/h)'],
+  ['V', 'MAX mode: full grip and power, climbs any hill'],
   ['N', 'Headlights'],
   ['G', 'Winch: choose an anchor · cancel · release'],
   ['Y', 'Winch: front / rear'],
@@ -40,6 +41,7 @@ const TOUCH: [string, string][] = [
   ['Gear lever', 'AUTO: P R N D 2 1 · MANUAL: 1–5 and R · drag it or tap a gear'],
   ['PSI − / +', 'Air tyres down / pump up'],
   ['4WD · LOW', 'Drive mode and transfer case'],
+  ['MAX', 'Climbing mode: full grip and power for any hill'],
   ['Drag on screen', 'Orbit camera · pinch to zoom'],
 ]
 

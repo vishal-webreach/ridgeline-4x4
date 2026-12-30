@@ -183,7 +183,13 @@ export class Drivetrain {
     // the converter lets the engine run above the turbine speed, up to stall
     // (in neutral the engine revs freely)
     const freeRpm = E.idleRpm + throttle * ((this.gear === 0 ? E.redlineRpm : E.stallRpm) - E.idleRpm)
-    const targetRpm = outOfFuel ? Math.max(0, turbineRpm) : Math.max(turbineRpm, freeRpm)
+    // during a shift between forward gears the revs move across to the new gear (they fall
+    // on an upshift, rise on a downshift) with the power off, as in a real gearbox – instead
+    // of staying up in the old gear and sliding down only after the new one engages
+    const across = this.shifting && this.gear >= 1 && this.pendingGear >= 1
+    const engineRpm = across ? Math.max(0, wheelOmega) * this.ratio(this.pendingGear, lowRange) * RAD_TO_RPM : turbineRpm
+    const revs = across ? E.idleRpm + throttle * 0.15 * (E.stallRpm - E.idleRpm) : freeRpm
+    const targetRpm = outOfFuel ? Math.max(0, engineRpm) : Math.max(engineRpm, revs)
     this.rpm += (targetRpm - this.rpm) * (1 - Math.exp(-dt * E.responsiveness))
     this.rpm = clamp(this.rpm, outOfFuel ? 0 : E.idleRpm * 0.9, E.limiterRpm + 150)
 

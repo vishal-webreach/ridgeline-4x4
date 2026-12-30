@@ -7,7 +7,7 @@ import { SOUND_KEYS, useAudioSettings, type SoundKey } from './audioSettings'
 import truckStartUrl from '../../sounds/truck-start-engine.wav'
 import truckAccelUrl from '../../sounds/truck-accelerating.wav'
 import engineStartUrl from '../../sounds/car-engine-starting-2.mp3'
-import gearShiftUrl from '../../sounds/gear-shift.wav'
+import gearShiftUrl from '../../sounds/new-gear-change.mp3'
 import buttonUrl from '../../sounds/button.wav'
 
 /**
@@ -16,12 +16,12 @@ import buttonUrl from '../../sounds/button.wav'
  *  - car-engine-starting-2.mp3: the starter, when START is pressed ('rec-start')
  *  - truck-start-engine.wav: its steady idle is the engine loop heard off the gas ('rec-engine')
  *  - truck-accelerating.wav: a short low-rev stretch looped for on the gas ('rec-load')
- *  - gear-shift.wav: gear lever and transfer case
+ *  - new-gear-change.mp3: gear lever and transfer case (its first clunk only, 0.74–1.2 s)
  *  - button.wav: every button click in the game
  */
 const RECORDINGS = { idle: truckStartUrl, accel: truckAccelUrl, starter: engineStartUrl, shift: gearShiftUrl, button: buttonUrl }
 /** seconds of each file used (from, to) */
-const CUTS = { idle: [1.5, 5.5], load: [0.6, 1.5] } as const
+const CUTS = { idle: [1.5, 5.5], load: [0.6, 1.5], shift: [0.74, 1.2] } as const
 /**
  * Tuning for the recorded engine loops. They are played at normal speed at
  * idle and sped up with the revs: REC_RANGE is how much faster at the rev
@@ -37,6 +37,8 @@ const START_CATCH = 0.9
 export const ENGINE_CATCH = START_CATCH
 /** Volumes of the recorded effects (1 = as loud as the built-in sounds) */
 const VOL = { shift: 0.35, autoShift: 0.22, lowRange: 0.3, click: 0.35 }
+/** MAX mode engine note: revs heard × (1 + pitch) + lift rpm, and the engine this much louder */
+const MAX_REVS = { pitch: 0.3, lift: 500, louder: 0.18 }
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const smooth = (a: number, b: number, v: number) => {
@@ -194,6 +196,10 @@ class EngineAudio {
   private load = 0
   private lastGear = 1
   private lastShifting = false
+  /** engine volume during a gear change: 0.5 while shifting, back to 1 after */
+  private shiftDip = 1
+  /** 0..1: how far the MAX-mode engine note has come in (it eases in and out) */
+  private maxRev = 0
   /** context time of the last gearbox sound, so one shift makes one sound */
   private shiftSoundAt = -10
   private lastLow = false
@@ -354,7 +360,14 @@ class EngineAudio {
           } else if (name === 'starter') {
             toBufferAt('rec-start', S.level(trimSilence(mono), 0.22), rate)
           } else if (name === 'shift') {
-            toBufferAt('rec-shift', S.level(trimSilence(mono), 0.22), rate)
+            // the file holds two gear changes over a steady hiss: only the first clunk is used,
+            // faded in and out so it starts and ends without a click
+            const cut = slice(mono, rate, CUTS.shift)
+            const fin = Math.min(cut.length, Math.round(0.01 * rate))
+            const fout = Math.min(cut.length, Math.round(0.06 * rate))
+            for (let i = 0; i < fin; i++) cut[i] *= i / fin
+            for (let i = 0; i < fout; i++) cut[cut.length - 1 - i] *= i / fout
+            toBufferAt('rec-shift', S.level(cut, 0.22), rate)
           } else {
             toBufferAt('rec-click', S.level(trimSilence(mono), 0.22), rate)
           }
@@ -507,7 +520,7 @@ class EngineAudio {
     this.shot('click', 0.5 * this.mix.ui, 0.95 + Math.random() * 0.1)
   }
 
-  /** The driver moved the gear lever or selector (gear-shift.wav). */
+  /** The driver moved the gear lever or selector (new-gear-change.mp3). */
   gearLever() {
     if (!this.ctx) return
     this.leverAt = this.ctx.currentTime
@@ -583,8 +596,12 @@ class EngineAudio {
     if (alive && !this.lastAlive) this.onSince = now
     this.lastAlive = alive
     this.load += (T.engineLoad * (T.shifting ? 0.2 : 1) - this.load) * Math.min(1, dt * 12)
-    const rpm = Math.max(500, T.rpm)
-    const limiting = rpm >= VEHICLE.engine.limiterRpm - 30 && T.engineLoad > 0.5
+    const realRpm = Math.max(500, T.rpm)
+    const limiting = realRpm >= VEHICLE.engine.limiterRpm - 30 && T.engineLoad > 0.5
+    // MAX mode: the engine sounds as if it is working hard at high revs – higher pitch and a
+    // little louder (only the sound: the revs on the gauge and the engine itself are unchanged)
+    this.maxRev += ((T.maxMode ? 1 : 0) - this.maxRev) * Math.min(1, dt * 2.5)
+    const rpm = Math.min(Math.max(realRpm, VEHICLE.engine.limiterRpm + 300), realRpm * (1 + MAX_REVS.pitch * this.maxRev) + MAX_REVS.lift * this.maxRev)
     this.limiterPhase = (this.limiterPhase + dt * 17) % 1
     const cut = limiting && this.limiterPhase > 0.5 ? 0.35 : 1
     const lg = Math.log(rpm)
@@ -593,7 +610,9 @@ class EngineAudio {
     const hi = smooth(900, 4300, rpm)
     const mix = this.mix
     const catchUp = smooth(0, 0.6, now - this.onSince)
-    const vol = alive ? (0.36 + 0.3 * this.load + 0.22 * hi) * cut * mix.engine * catchUp : 0
+    // while the gear changes (power off) the engine drops back, then comes in again with the new gear
+    this.shiftDip += ((T.shifting ? 0.5 : 1) - this.shiftDip) * Math.min(1, dt * (T.shifting ? 14 : 5))
+    const vol = alive ? (0.36 + 0.3 * this.load + 0.22 * hi) * cut * mix.engine * catchUp * this.shiftDip * (1 + MAX_REVS.louder * this.maxRev) : 0
     if (this.recLoop) {
       const E = VEHICLE.engine
       const rev = (rpm - E.idleRpm) / (E.limiterRpm - E.idleRpm)

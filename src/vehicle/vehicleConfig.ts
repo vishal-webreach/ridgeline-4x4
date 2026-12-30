@@ -21,6 +21,17 @@ export const BASE_TORQUE_CURVE: [number, number][] = [
 
 export const BASE_FINAL_DRIVE = 4.3
 
+/**
+ * MAX mode (the MAX button): a climbing mode that gets up any hill or mountain.
+ *  - grip: tyre grip × this at crawling / climbing speeds, easing to gripFast between
+ *    fastFromKmh and fastToKmh, so fast corners don't roll the truck over
+ *  - press: extra weight on the tyres (× the truck's weight, pressing it onto the slope):
+ *    more bite, and it keeps the nose down so the truck can't tip over backwards
+ *  - torque / power: pulling force and power limit × this
+ * The top speed is not changed. 4WD is always on in MAX mode.
+ */
+export const MAX_MODE = { grip: 2.0, gripFast: 1.2, fastFromKmh: 18, fastToKmh: 40, press: 0.35, torque: 2, power: 2 }
+
 export const VEHICLE = {
   mass: 1950,
   /** body-frame centre of mass (lowered: engine, frame and axles sit low) */
@@ -176,7 +187,7 @@ export const VEHICLE = {
     /** nose-down slope (sine) where the assist starts: ≈ 3° */
     minSlope: 0.05,
     /** coasting speed it holds (km/h) in HIGH and LOW range, and in reverse */
-    coastKmh: 22,
+    coastKmh: 20,
     coastLowKmh: 8,
     coastReverseKmh: 7,
     /** km/h over the target for full assist braking, and the strongest it brakes (0..1) */
@@ -186,6 +197,32 @@ export const VEHICLE = {
     overspeed: 3,
     lowMaxKmh: 22,
     reverseMaxKmh: 16,
+    /**
+     * Steep descents, gas held or not: the speed is capped by how steep it is. From
+     * `steepFrom` (sine, ≈ 3°) the cap falls from the top speed to `steepKmh` at
+     * `steepFull` (≈ 16°) and steeper (`steepLowKmh` in LOW range). Coasting, the brakes
+     * hold `coastSteepKmh` on the steepest parts instead of `coastKmh`.
+     */
+    steepFrom: 0.05,
+    steepFull: 0.28,
+    steepKmh: 20,
+    steepLowKmh: 10,
+    coastSteepKmh: 12,
+    /**
+     * Crest ahead: the ground is read `near` and `far` m ahead; where it falls away
+     * (the trail tops out and drops) the speed is held to what stays on the ground over
+     * a top that curves away over about `radius` m (× `margin`), never below `minKmh`.
+     * `minDrop`: smaller changes of grade are ignored. Only off the gas: with the gas held
+     * the speed is kept and the truck is pressed onto the top instead, by up to `maxPress`
+     * × gravity, as much as it takes to keep the wheels on the ground.
+     */
+    crest: { near: 7, far: 16, radius: 11, margin: 0.85, minDrop: 0.12, minKmh: 14, maxPress: 1.2 },
+    /**
+     * Over a crest at speed (at most one wheel on the ground, faster than `minSpeed`
+     * m/s) the truck is pulled down `extraG` × gravity harder, so it comes back down
+     * quickly instead of sailing through the air.
+     */
+    antiFloat: { extraG: 0.5, minSpeed: 4 },
   },
 
   /** Accelerator pedal: how fast it can travel (1/s). A key press sinks the pedal progressively. */

@@ -12,6 +12,10 @@ const MIN_PRESS = 140
 const PULSED = new Set<Hold>(['left', 'right', 'gas', 'brake'])
 /** a finger can slide between the buttons of one group without lifting (left ↔ right, gas ↔ brake) */
 const GROUP: Record<Hold, string> = { left: 'steer', right: 'steer', gas: 'pedal', brake: 'pedal', down: 'down', up: 'up', horn: 'horn' }
+/** labels for the touch-point view */
+const LABEL: Record<Hold, string> = { left: 'LEFT', right: 'RIGHT', gas: 'GAS', brake: 'BRAKE', down: 'PSI-', up: 'PSI+', horn: 'HORN' }
+/** a pedal finger switches to the other pedal only this far inside it (share of its width): a rolling thumb stays on the gas */
+const PEDAL_SWITCH_DEPTH = 0.3
 /**
  * Catch zones around the steering buttons and the pedals (rem). A thumb that lands
  * anywhere between a button and the nearest screen edge, or up to this far beside
@@ -46,6 +50,7 @@ const BROWSER_TOUCH = 'button:not([data-hold]), input, select, textarea, a, labe
 export function TouchControls() {
   const fourWD = useGameStore((s) => s.fourWD)
   const lowRange = useGameStore((s) => s.lowRange)
+  const maxMode = useGameStore((s) => s.maxMode)
   const manual = useGameStore((s) => s.transmission === 'manual')
   const steerMode = useGameStore((s) => s.steerMode)
   const handbrake = useGameStore((s) => s.handbrake)
@@ -57,6 +62,8 @@ export function TouchControls() {
     const hasTouchEvents = 'ontouchstart' in window
     /** finger ('t' + touch id, or 'p' + pointer id) → the hold button it is pressing */
     const fingers = new Map<string, { key: Hold; btn: HTMLElement; t: number }>()
+    /** fingers already looked at: given a button, or left alone (camera drag, a menu button) */
+    const decided = new Set<string>()
     /** quick taps still being held for their minimum time */
     const pulses = new Map<Hold, number>()
     const timers = new Set<ReturnType<typeof setTimeout>>()
@@ -158,6 +165,11 @@ export function TouchControls() {
         }
       } else {
         over = holdButton(document.elementFromPoint(x, y))
+        if (over && over !== f.btn && GROUP[f.key] === 'pedal') {
+          const r = over.getBoundingClientRect()
+          const m = r.width * PEDAL_SWITCH_DEPTH
+          if (x < r.left + m || x > r.right - m || y < r.top + m || y > r.bottom - m) return
+        }
       }
       if (!over || over === f.btn || !el.contains(over)) return
       const key = over.dataset.hold as Hold
@@ -166,6 +178,7 @@ export function TouchControls() {
       sync()
     }
     const releaseAll = () => {
+      decided.clear()
       fingers.clear()
       pulses.clear()
       for (const t of timers) clearTimeout(t)
@@ -176,16 +189,40 @@ export function TouchControls() {
 
     // ---- touch screens: touch events, checked against the list of fingers on the screen
     const touchId = (t: Touch) => `t${t.identifier}`
+    const decide = (t: Touch) => {
+      const id = touchId(t)
+      decided.add(id)
+      const btn = findHold(t.clientX, t.clientY)
+      if (btn) press(id, btn)
+      return !!btn
+    }
+    const dots = el.querySelector<HTMLElement>('.touch-dots')
+    /** Settings → Driving → Show touch points: a circle under every finger the browser reports */
+    const drawDots = (touches: TouchList) => {
+      if (!dots) return
+      if (!useGameStore.getState().showTouches) {
+        if (dots.childElementCount) dots.replaceChildren()
+        return
+      }
+      while (dots.childElementCount < touches.length) dots.appendChild(document.createElement('i'))
+      for (let i = 0; i < dots.children.length; i++) {
+        const d = dots.children[i] as HTMLElement
+        const t = touches[i]
+        if (!t) {
+          d.style.display = 'none'
+          continue
+        }
+        const f = fingers.get(touchId(t))
+        d.style.display = ''
+        d.style.transform = `translate(${t.clientX.toFixed(0)}px, ${t.clientY.toFixed(0)}px)`
+        d.className = f ? 'on' : ''
+        d.textContent = f ? LABEL[f.key] : ''
+      }
+    }
     const onTouch = (e: TouchEvent) => {
       let ours = false
       if (e.type === 'touchstart') {
-        for (const t of e.changedTouches) {
-          const btn = findHold(t.clientX, t.clientY)
-          if (btn) {
-            press(touchId(t), btn)
-            ours = true
-          }
-        }
+        for (const t of e.changedTouches) if (decide(t)) ours = true
       } else if (e.type === 'touchmove') {
         for (const t of e.changedTouches) {
           if (!fingers.has(touchId(t))) continue
@@ -193,10 +230,15 @@ export function TouchControls() {
           ours = true
         }
       }
+      // a finger on the screen whose "down" never reached us (the browser was busy, or it went to
+      // an element that has since gone): it is looked at now, from where it is
+      for (const t of e.touches) if (!decided.has(touchId(t)) && decide(t)) ours = true
       // any finger not on the screen any more is lifted, even if its own end event never arrived
       const onScreen = new Set<string>()
       for (const t of e.touches) onScreen.add(touchId(t))
       for (const id of [...fingers.keys()]) if (id.startsWith('t') && !onScreen.has(id)) lift(id)
+      for (const id of [...decided]) if (!onScreen.has(id)) decided.delete(id)
+      drawDots(e.touches)
       // keep every driving touch away from the browser (zoom, scroll, edge swipes cancel all fingers);
       // taps on ordinary buttons and lists keep working as usual
       const free = !ours && e.target instanceof Element && e.target.closest(BROWSER_TOUCH)
@@ -277,6 +319,7 @@ export function TouchControls() {
 
   return (
     <div className="touch-ui" ref={layer}>
+      <div className="touch-dots" aria-hidden />
       <div className="touch-steer">
         {steerMode === 'buttons' && (
           <>
@@ -295,6 +338,7 @@ export function TouchControls() {
         <div className="touch-row">
           <button className="tbtn small winch" {...tap(() => st().toggleWinch())}><Icon name="hook" /> WINCH</button>
           <button className="tbtn small" aria-label="Horn" data-hold="horn"><Icon name="horn" /></button>
+          <button className={`tbtn small max ${maxMode ? 'on' : ''}`} aria-pressed={maxMode} {...tap(() => st().toggleMax())}>MAX</button>
         </div>
         <div className="touch-row">
           <button className={`tbtn small ${fourWD ? 'on' : ''}`} {...tap(() => st().toggle4WD())}>{fourWD ? '4WD' : '2WD'}</button>
